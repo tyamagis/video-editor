@@ -22,6 +22,14 @@
 // 直接シークして最初に返るフレーム」と一致する（テストで担保する）。
 // キャッシュは素材の身元（SourceIdentity）で照合し、上限（バイト数）を超えたら
 // 最も古く使ったチャンクから捨てる。
+//
+// 終端の保持：素材の公称の長さ・fps に対して実際のフレーム供給がわずかに
+// 足りない素材（生成動画など）では、末尾の要求が実フレームの終端を超える。
+// 従来はそこで null（＝黒フレーム）を返し、終わったセッションを捨てて
+// 張り直すため、黒フレームと巻き戻ったフレームが交互に出た。そこで、
+// 1フレームでもデコードできたセッションが終端に達したら、最終フレームを
+// 保持して終端以降の要求に返し続ける（張り直しもしない）。チャンクキャッシュ
+// 側でも、終端まで読んだチャンクは同じく最終フレームを保持して返す。
 
 using System.Diagnostics;
 using Editor.Core;
@@ -147,6 +155,19 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
                 return chunkFrame;
             }
 
+            // 終端まで読み切ったセッションが最終フレームを保持していて、要求が
+            // その時刻以降なら、張り直さずに最終フレームを返す。終端より前への
+            // 要求は従来どおり張り直す（下の CanServe が Ended を弾いて進む）。
+            if (_sessions.TryGetValue(key, out var endedSession)
+                && endedSession.Ended
+                && endedSession.LastFrame is not null
+                && timeSeconds >= endedSession.LastFrameTime - 1e-6)
+            {
+                TouchSession(key);
+                return new VideoFrameData(
+                    endedSession.LastFrame, endedSession.Width, endedSession.Height, timeSeconds);
+            }
+
             if (!_sessions.TryGetValue(key, out var session) || !CanServe(session, timeSeconds))
                 session = await StartSessionAsync(sourcePath, timeSeconds, maxWidth, outHeight, frameBytes, ct)
                     .ConfigureAwait(false);
@@ -169,12 +190,19 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
                         continue;
                     }
                     session.Ended = true;
-                    return null; // 終端まで読んだ。
+                    // 終端まで読んだ。1フレームでも読めていれば、終端を超えた
+                    // 要求には最終フレームを保持して返す（黒フレームにしない）。
+                    // 1フレームも読めなかった場合だけ従来どおり null。
+                    return session.LastFrame is not null
+                        ? new VideoFrameData(session.LastFrame, session.Width, session.Height, timeSeconds)
+                        : null;
                 }
 
                 var frameTime = session.StartSeconds + session.NextIndex / fps;
                 session.NextIndex++;
                 session.LastTime = frameTime;
+                session.LastFrame = frame;
+                session.LastFrameTime = frameTime;
                 if (frameTime >= timeSeconds - 1e-6)
                     return new VideoFrameData(frame, session.Width, session.Height, frameTime);
                 // 要求時刻より前なら読み捨てて次へ。
@@ -328,7 +356,7 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
         return stepBackSeconds <= MaxReverseStepSeconds || backwardStreak >= SustainedBackwardStreak;
     }
 
-    /// <summary>チャンクキャッシュから返せれば true（終端より後なら frame は null で true）。</summary>
+    /// <summary>チャンクキャッシュから返せれば true（終端より後は最終フレームを保持して返す）。</summary>
     private bool TryServeFromChunk(
         (string SourcePath, int MaxWidth) key, double timeSeconds, double fps,
         out VideoFrameData? frame)
@@ -351,7 +379,17 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
         if (local < 0)
             return false; // チャンクより前は対象外（呼び出し側が必要なら読み直す）。
         if (local >= chunk.Frames.Count)
-            return chunk.ReachedEnd; // 終端まで読んだチャンクなら「終端より後」として null を返す。
+        {
+            // 終端まで読んだチャンクなら、終端より後の要求には最終フレームを
+            // 保持して返す（null＝黒フレームにしない。常駐セッション側の
+            // 終端保持と同じ扱い）。終端まで読んでいないチャンクは対象外。
+            if (!chunk.ReachedEnd || chunk.Frames.Count == 0)
+                return false;
+            TouchChunk(key);
+            frame = new VideoFrameData(
+                chunk.Frames[^1], chunk.Width, chunk.Height, target / fps);
+            return true;
+        }
 
         TouchChunk(key);
         frame = new VideoFrameData(
@@ -603,5 +641,9 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
         public int NextIndex { get; set; }
         public double LastTime { get; set; }
         public bool Ended { get; set; }
+        /// <summary>このセッションで最後にデコードできたフレーム（終端以降の要求に保持して返す用）。</summary>
+        public byte[]? LastFrame { get; set; }
+        /// <summary>LastFrame に付けた素材内時刻（StartSeconds + 番号 / fps のラベル）。</summary>
+        public double LastFrameTime { get; set; }
     }
 }

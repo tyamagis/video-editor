@@ -477,8 +477,11 @@ public partial class MainWindow : Window
                 _viewModel.StatusMessage = $"書き出し中… {p:P0}");
             await _viewModel.ExportTimelineAsync(dialog.FileName, exportDialog.Settings, progress)
                 .ConfigureAwait(true);
-            _viewModel.StatusMessage = $"書き出しました：{dialog.FileName}";
-            MessageBox.Show($"書き出しました：{dialog.FileName}", "書き出し完了",
+            var doneMessage = $"書き出しました：{dialog.FileName}";
+            if (_viewModel.LastExportTimingSummary is { } timingSummary)
+                doneMessage += $"（{timingSummary}）";
+            _viewModel.StatusMessage = doneMessage;
+            MessageBox.Show(doneMessage, "書き出し完了",
                 MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)

@@ -82,6 +82,9 @@ public sealed partial class MainViewModel
         StatusMessage = "書き出し範囲を全体に戻しました。";
     }
 
+    /// <summary>直近のタイムライン書き出しの時間内訳（例：「描画 8.2s / エンコード 3.1s」）。未実施なら null。GPU 化判断用。</summary>
+    public string? LastExportTimingSummary { get; private set; }
+
     /// <summary>タイムライン全体を MP4 に書き出す。バインドの音源解析が終わるまで待ってから描き始める。</summary>
     public async Task ExportTimelineAsync(
         string outputPath, ExportSettings settings,
@@ -89,6 +92,11 @@ public sealed partial class MainViewModel
     {
         await EnsureBindingAnalysesAsync().ConfigureAwait(true);
         await _timelineExporter.ExportAsync(Project, outputPath, settings, progress, ct).ConfigureAwait(true);
+        if (_timelineExporter is Editor.Render.FrameSequenceExporter { LastTiming: { } timing })
+        {
+            LastExportTimingSummary = FormattableString.Invariant(
+                $"描画 {timing.RenderTime.TotalSeconds:F1}s / エンコード {timing.EncodeTime.TotalSeconds:F1}s");
+        }
     }
 
     /// <summary>単一クリップの区間書き出し（最初の経路の確認用）。逆再生クリップは逆向きに、速度変更クリップは速度を変えて書き出し、音声フェードもクリップの設定通り適用する（ダッキングはプロジェクト内のトリガー解析が要るため対象外。ExportService 側のコメント参照）。素材側の長さは SourceDurationSeconds。</summary>

@@ -19,12 +19,22 @@ public interface ITimelineExporter
         IProgress<double>? progress = null, CancellationToken ct = default);
 }
 
+/// <summary>
+/// 直近の書き出しにかかった時間の内訳。描画（フレーム評価＋描画）と
+/// エンコード（ffmpeg へのパイプ書き込みの待ち＋終了待ち）を分けて持ち、
+/// GPU 化の判断（描画とエンコードのどちらが支配的か）に使う。
+/// </summary>
+public sealed record ExportTiming(TimeSpan RenderTime, TimeSpan EncodeTime, int FrameCount);
+
 /// <summary>フレームを順に描いて ffmpeg に流し込む書き出し。</summary>
 public sealed class FrameSequenceExporter : ITimelineExporter
 {
     private readonly IFrameRenderer _renderer;
     private readonly IFfmpegConfiguration _ffmpeg;
     private readonly AudioExportPlanner _audioPlanner;
+
+    /// <summary>直近の書き出しの時間内訳。未実施なら null。</summary>
+    public ExportTiming? LastTiming { get; private set; }
 
     public FrameSequenceExporter(IFrameRenderer renderer, IFfmpegConfiguration ffmpeg, IMediaProbe probe,
         IAudioPeakProvider? peakProvider = null, IAudioActivityProvider? activityProvider = null)
@@ -82,6 +92,13 @@ public sealed class FrameSequenceExporter : ITimelineExporter
         var stderrTask = process.StandardError.ReadToEndAsync(ct);
         var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
 
+        // 描画とエンコードの時間内訳を測る（GPU 化判断用）。パイプへの書き込みは
+        // ffmpeg の処理が追いつかなければブロックするので、その待ち時間が
+        // 実質のエンコード側の時間になる。終了待ち（フラッシュ＋多重化）も
+        // エンコード側に含める。
+        var renderTime = TimeSpan.Zero;
+        var encodeTime = TimeSpan.Zero;
+        var stopwatch = new Stopwatch();
         try
         {
             var buffer = new byte[settings.Width * settings.Height * 4];
@@ -90,14 +107,18 @@ public sealed class FrameSequenceExporter : ITimelineExporter
                 ct.ThrowIfCancellationRequested();
                 var timeSeconds = startSeconds + (double)i / settings.FrameRate;
 
+                stopwatch.Restart();
                 using var frame = await _renderer
                     .RenderFrameAsync(project, timeSeconds, settings.Width, settings.Height, ct)
                     .ConfigureAwait(false);
+                renderTime += stopwatch.Elapsed;
 
                 // SKBitmap（Bgra8888）の画素をそのまま ffmpeg へ送る。
                 Marshal.Copy(frame.GetPixels(), buffer, 0, buffer.Length);
+                stopwatch.Restart();
                 await process.StandardInput.BaseStream
                     .WriteAsync(buffer, 0, buffer.Length, ct).ConfigureAwait(false);
+                encodeTime += stopwatch.Elapsed;
 
                 progress?.Report((double)(i + 1) / totalFrames);
             }
@@ -107,7 +128,10 @@ public sealed class FrameSequenceExporter : ITimelineExporter
             process.StandardInput.Close();
         }
 
+        stopwatch.Restart();
         await process.WaitForExitAsync(ct).ConfigureAwait(false);
+        encodeTime += stopwatch.Elapsed;
+        LastTiming = new ExportTiming(renderTime, encodeTime, totalFrames);
         await stdoutTask.ConfigureAwait(false);
         var stderr = await stderrTask.ConfigureAwait(false);
 
