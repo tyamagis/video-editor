@@ -128,6 +128,10 @@ public sealed class StreamingEndHoldTests
     /// 達する。終端保持がラベル時刻だけで判定されると保持が外れ、セッションの
     /// 張り直しで末尾が巻き戻って繰り返された（実地確認で報告された症状）。
     /// 終端到達後は最終フレームに張り付き、巻き戻らないこと。
+    /// フレームの同定はハッシュの完全一致ではなく距離ベースで行う。参照は
+    /// 素の ffmpeg 一括デコード、対象は StreamingFrameSource（-hwaccel auto や
+    /// シークを使う別経路）で、経路差による画素の微差（数レベル）があると
+    /// ビット完全一致は正しいフレームでも崩れるため（Windows で顕在化した）。
     /// </summary>
     [Fact]
     public async Task ExportRateAboveSourceFps_TailHoldsLastFrameWithoutRewind()
@@ -148,11 +152,12 @@ public sealed class StreamingEndHoldTests
         var info = await new MediaProbe(new FfmpegSettings()).ProbeAsync(sourcePath);
         Assert.Equal(24.0, info.FrameRate, 3);
 
-        // 参照：1回のデコードで全フレームを順に読み、ハッシュ→実フレーム番号。
-        var reference = new Dictionary<string, int>();
+        // 参照：1回のデコードで全フレームを順に読み、実フレームの一覧として保持する。
+        var outHeight = Math.Max(2, (int)Math.Round(info.Height * (double)Width / info.Width));
+        var frameBytes = Width * outHeight * 4;
+        var referenceFrames = new List<byte[]>();
+        var referenceSignatures = new List<float[]>();
         {
-            var outHeight = Math.Max(2, (int)Math.Round(info.Height * (double)Width / info.Width));
-            var frameBytes = Width * outHeight * 4;
             var startInfo = FfmpegProcess.CreateStartInfo(new FfmpegSettings().FfmpegExePath,
                 $"-nostdin -loglevel error -i \"{sourcePath}\" -an -vf scale={Width}:{outHeight} -pix_fmt bgra -f rawvideo -");
             using var process = new System.Diagnostics.Process { StartInfo = startInfo };
@@ -160,7 +165,6 @@ public sealed class StreamingEndHoldTests
             _ = process.StandardError.ReadToEndAsync();
             var stream = process.StandardOutput.BaseStream;
             var buffer = new byte[frameBytes];
-            var index = 0;
             while (true)
             {
                 var read = 0;
@@ -173,12 +177,14 @@ public sealed class StreamingEndHoldTests
                 }
                 if (read < frameBytes)
                     break;
-                reference[Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(buffer))] = index++;
+                var copy = buffer.ToArray();
+                referenceFrames.Add(copy);
+                referenceSignatures.Add(ComputeSignature(copy, Width, outHeight));
             }
             await process.WaitForExitAsync();
-            Assert.Equal(239, index);
+            Assert.Equal(239, referenceFrames.Count);
         }
-        var lastIndex = reference.Count - 1;
+        var lastIndex = referenceFrames.Count - 1;
 
         // 書き出しと同じ駆動：t_i = i/30 を単調に要求する。
         using var source = NewSource();
@@ -188,8 +194,10 @@ public sealed class StreamingEndHoldTests
         {
             var frame = await source.GetFrameAsync(sourcePath, i / 30.0, Width);
             Assert.NotNull(frame);
-            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(frame!.Bgra));
-            Assert.True(reference.TryGetValue(hash, out var idx), $"i={i}: 参照に無いフレームが返った");
+            Assert.Equal(frameBytes, frame!.Bgra.Length);
+            var idx = IdentifyFrame(frame!.Bgra, Width, outHeight, referenceFrames, referenceSignatures, out var distance);
+            Assert.True(idx >= 0 && distance <= MaxMeanAbsDiff,
+                $"i={i}: 参照に無いフレームが返った（最近傍 #{idx} との平均絶対差 {distance:F2}、上限 {MaxMeanAbsDiff}）");
             indices.Add(idx);
         }
 
@@ -201,6 +209,120 @@ public sealed class StreamingEndHoldTests
         var firstLast = indices.IndexOf(lastIndex);
         Assert.True(indices.Skip(firstLast).All(x => x == lastIndex),
             "最終フレーム到達後に別のフレームが混ざった");
+    }
+
+    /// <summary>同定の上限：最近傍の平均絶対差（B/G/R 各チャンネル、0–255）がこれを超えたら「参照に無いフレーム」。</summary>
+    private const double MaxMeanAbsDiff = 6.0;
+
+    /// <summary>署名のブロック一辺（ピクセル）。</summary>
+    private const int SignatureBlock = 8;
+
+    /// <summary>署名で絞り込む候補数。この中だけで全画素の平均絶対差を計算する。</summary>
+    private const int IdentifyShortlist = 8;
+
+    /// <summary>
+    /// フレームの粗い署名（ブロックごとの B/G/R 平均）。最終判定の候補を
+    /// 絞るためだけに使い、署名の距離そのものでは合否を決めない。
+    /// </summary>
+    private static float[] ComputeSignature(byte[] bgra, int width, int height)
+    {
+        var gridW = (width + SignatureBlock - 1) / SignatureBlock;
+        var gridH = (height + SignatureBlock - 1) / SignatureBlock;
+        var signature = new float[gridW * gridH * 3];
+        for (var by = 0; by < gridH; by++)
+        {
+            for (var bx = 0; bx < gridW; bx++)
+            {
+                var x0 = bx * SignatureBlock;
+                var x1 = Math.Min(x0 + SignatureBlock, width);
+                var y0 = by * SignatureBlock;
+                var y1 = Math.Min(y0 + SignatureBlock, height);
+                double sb = 0, sg = 0, sr = 0;
+                for (var y = y0; y < y1; y++)
+                {
+                    var row = y * width * 4;
+                    for (var x = x0; x < x1; x++)
+                    {
+                        var p = row + x * 4;
+                        sb += bgra[p];
+                        sg += bgra[p + 1];
+                        sr += bgra[p + 2];
+                    }
+                }
+                var n = (double)(x1 - x0) * (y1 - y0);
+                var o = (by * gridW + bx) * 3;
+                signature[o] = (float)(sb / n);
+                signature[o + 1] = (float)(sg / n);
+                signature[o + 2] = (float)(sr / n);
+            }
+        }
+        return signature;
+    }
+
+    /// <summary>
+    /// 2フレームの平均絶対差（B/G/R 各チャンネル、0–255）。abortAbove を
+    /// 超えることが確定した時点で打ち切り、abortAbove 超の値を返す。
+    /// </summary>
+    private static double MeanAbsDiff(byte[] a, byte[] b, double abortAbove)
+    {
+        var totalValues = (long)(a.Length / 4) * 3;
+        var limit = abortAbove * totalValues;
+        double sum = 0;
+        for (var p = 0; p < a.Length; p += 4)
+        {
+            sum += Math.Abs(a[p] - b[p]);
+            sum += Math.Abs(a[p + 1] - b[p + 1]);
+            sum += Math.Abs(a[p + 2] - b[p + 2]);
+            if (sum > limit)
+                return abortAbove + 1;
+        }
+        return sum / totalValues;
+    }
+
+    /// <summary>
+    /// 返却フレームに最も近い参照フレームの番号と、その平均絶対差を返す。
+    /// まず粗い署名で候補を絞り、候補の中だけで全画素で判定する（全参照との
+    /// 総当たりは遅い）。サイズが参照と違うフレームは -1。
+    /// 距離の目安（160x120 の testsrc で実測）：同一フレームでもデコード経路が
+    /// 違うと最大で 2.2 程度、黒フレームのような無関係なフレームでは 100 を
+    /// 超える。上限 6.0 はその間で、経路差は通しつつ無関係なフレームは
+    /// 受理しない値。隣接フレームとの取り違えは実測では起きていない
+    /// （経路差込みでも最近傍は常に本人で、次点との差は 0.3 以上）。
+    /// </summary>
+    private static int IdentifyFrame(
+        byte[] frame, int width, int height,
+        IReadOnlyList<byte[]> referenceFrames, IReadOnlyList<float[]> referenceSignatures,
+        out double bestDistance)
+    {
+        bestDistance = double.PositiveInfinity;
+        if (frame.Length != width * height * 4)
+            return -1;
+
+        var signature = ComputeSignature(frame, width, height);
+        var order = new List<(double Dist, int Index)>(referenceSignatures.Count);
+        for (var j = 0; j < referenceSignatures.Count; j++)
+        {
+            var refSig = referenceSignatures[j];
+            double sum = 0;
+            for (var k = 0; k < signature.Length; k++)
+                sum += Math.Abs(signature[k] - refSig[k]);
+            order.Add((sum / signature.Length, j));
+        }
+        order.Sort((x, y) => x.Dist.CompareTo(y.Dist));
+
+        var best = -1;
+        var limit = MaxMeanAbsDiff;
+        foreach (var (_, j) in order.Take(IdentifyShortlist))
+        {
+            var d = MeanAbsDiff(frame, referenceFrames[j], limit);
+            if (d < bestDistance)
+            {
+                bestDistance = d;
+                best = j;
+                limit = Math.Min(limit, d);
+            }
+        }
+        return best;
     }
 
     [Fact]
