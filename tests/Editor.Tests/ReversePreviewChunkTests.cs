@@ -68,7 +68,7 @@ public sealed class ReversePreviewChunkTests
     {
         var args = "-y -f lavfi -i testsrc=duration=4:size=160x120:rate=30 " +
                    "-vf \"select='lt(n\\,3)+between(n\\,30\\,32)+eq(n\\,90)+between(n\\,115\\,119)'\" " +
-                   $"-vsync vfr -c:v libx264 -pix_fmt yuv420p \"{path}\"";
+                   $"-fps_mode vfr -c:v libx264 -pix_fmt yuv420p \"{path}\"";
         var result = await FfmpegProcess.RunAsync("ffmpeg", args);
         if (result.ExitCode != 0)
             throw new InvalidOperationException($"テスト動画の生成に失敗しました: {result.StandardError}");
