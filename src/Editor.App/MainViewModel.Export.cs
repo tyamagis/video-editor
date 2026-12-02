@@ -99,12 +99,12 @@ public sealed partial class MainViewModel
         }
     }
 
-    /// <summary>単一クリップの区間書き出し（最初の経路の確認用）。逆再生クリップは逆向きに、速度変更クリップは速度を変えて書き出し、音声フェードもクリップの設定通り適用する（ダッキングはプロジェクト内のトリガー解析が要るため対象外。ExportService 側のコメント参照）。素材側の長さは SourceDurationSeconds。</summary>
+    /// <summary>単一クリップの区間書き出し（最初の経路の確認用）。逆再生クリップは逆向きに、速度変更クリップは速度を変えて書き出し、音声フェードもクリップの設定通り適用する。ミュートされたクリップは音声なしで書き出す（ダッキングはプロジェクト内のトリガー解析が要るため対象外。ExportService 側のコメント参照）。素材側の長さは SourceDurationSeconds。</summary>
     public Task ExportSingleClipAsync(
         Clip clip, string outputPath, ExportSettings settings,
         IProgress<double>? progress = null, CancellationToken ct = default)
         => _exportService.ExportSingleClipAsync(
             clip.SourcePath, clip.InPointSeconds, clip.SourceDurationSeconds,
             outputPath, settings, progress, ct, clip.IsReversed, clip.Speed,
-            clip.AudioFadeInSeconds, clip.AudioFadeOutSeconds);
+            clip.AudioFadeInSeconds, clip.AudioFadeOutSeconds, clip.IsMuted);
 }

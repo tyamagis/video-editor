@@ -30,16 +30,20 @@ internal sealed class AudioExportPlanner
     {
         var inputs = new List<AudioInput>();
 
+        // ミュートされたクリップ（クリップ単位・トラック単位のどちらか）は
+        // 計画に入れない。トラックの文脈が要るため、潰さずに組で持つ。
         var clips = project.Tracks
-            .SelectMany(t => t.Clips)
-            .Where(c => !string.IsNullOrEmpty(c.SourcePath)
-                        && c.EndSeconds > startSeconds && c.StartSeconds < endSeconds)
-            .OrderBy(c => c.StartSeconds)
+            .SelectMany(t => t.Clips.Select(c => (Track: t, Clip: c)))
+            .Where(x => !x.Clip.IsMuted && !x.Track.IsMuted
+                        && !string.IsNullOrEmpty(x.Clip.SourcePath)
+                        && x.Clip.EndSeconds > startSeconds && x.Clip.StartSeconds < endSeconds)
+            .OrderBy(x => x.Clip.StartSeconds)
             .ToList();
 
         var index = 1; // 0 は映像（標準入力）なので音声は 1 から。
-        foreach (var clip in clips)
+        foreach (var item in clips)
         {
+            var clip = item.Clip;
             ct.ThrowIfCancellationRequested();
             MediaInfo? info;
             try

@@ -239,6 +239,21 @@ public sealed partial class MainViewModel
         }
     }
 
+    /// <summary>選択中クリップの音声ミュート（プレビュー・書き出し共通で無音になる）。離散的な変更なので、代入前にアンドゥ用スナップショットを取る。タイムラインのクリップ名にも「（ミュート）」が出る。</summary>
+    public bool SelectedClipIsMuted
+    {
+        get => SelectedClip?.IsMuted ?? false;
+        set
+        {
+            if (SelectedClip is null || SelectedClip.IsMuted == value)
+                return;
+            BeginEdit();
+            SelectedClip.IsMuted = value;
+            OnPropertyChanged();
+            NotifyTimelineChanged();
+        }
+    }
+
     /// <summary>選択中クリップの逆再生（映像・音声とも逆向きに再生する）。離散的な変更なので、代入前にアンドゥ用スナップショットを取る。切り替えるとプレビューが描き直される。</summary>
     public bool SelectedClipIsReversed
     {

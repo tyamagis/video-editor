@@ -69,10 +69,12 @@ public sealed partial class MainViewModel
     public async void StartAudioAtPlayhead()
     {
         var generation = ++_audioPlayGeneration;
+        // ミュートされたクリップ（クリップ単位・トラック単位のどちらか）は鳴らさない。
         var actives = Project.Tracks
-            .SelectMany(t => t.Clips)
-            .Where(c => c.IsActiveAt(PlayheadSeconds) && !string.IsNullOrEmpty(c.SourcePath))
-            .Select(c => (Clip: c, Media: MediaItems.FirstOrDefault(m => m.SourcePath == c.SourcePath)))
+            .SelectMany(t => t.Clips.Select(c => (Track: t, Clip: c)))
+            .Where(x => !x.Clip.IsMuted && !x.Track.IsMuted
+                        && x.Clip.IsActiveAt(PlayheadSeconds) && !string.IsNullOrEmpty(x.Clip.SourcePath))
+            .Select(x => (Clip: x.Clip, Media: MediaItems.FirstOrDefault(m => m.SourcePath == x.Clip.SourcePath)))
             .Where(x => x.Media is not null && x.Media.Info.HasAudio)
             .ToList();
 

@@ -71,7 +71,7 @@ public partial class TimelineControl : UserControl
 
     private readonly Dictionary<Clip, SKRect> _clipRects = new();
 
-    private enum DragMode { None, Move, Trim, TrimStart, Seek, Marker }
+    private enum DragMode { None, Move, Trim, TrimStart, Seek, Marker, ExportIn, ExportOut }
     private DragMode _dragMode = DragMode.None;
     private Clip? _dragClip;
     private Marker? _dragMarker;
@@ -202,6 +202,12 @@ public partial class TimelineControl : UserControl
     public event EventHandler<Clip>? ClipToggleRequested;
     /// <summary>マーカーがルーラー上でクリックされた（選択する）。</summary>
     public event EventHandler<Marker>? MarkerSelected;
+
+    /// <summary>書き出し範囲の開始ハンドル（ルーラーの三角）がドラッグされた（引数は秒）。</summary>
+    public event EventHandler<double>? ExportInDragged;
+
+    /// <summary>書き出し範囲の終了ハンドル（ルーラーの三角）がドラッグされた（引数は秒）。</summary>
+    public event EventHandler<double>? ExportOutDragged;
     /// <summary>マーカー追加ボタンが押された。</summary>
     public event EventHandler? AddMarkerRequested;
     /// <summary>前のマーカーボタンが押された。</summary>
@@ -330,7 +336,11 @@ public partial class TimelineControl : UserControl
         }
     }
 
-    /// <summary>書き出し範囲を描く。範囲外を暗くし、In/Out に線を引く。全体のときは描かない。</summary>
+    /// <summary>
+    /// 書き出し範囲を描く。範囲外を暗くし、範囲内を薄く染め、In/Out に線を引く。
+    /// 全体のときは描かない。In/Out の線は再生ヘッド（アクセント・幅2）と
+    /// 見分けられるよう細く・薄くし、ルーラーには掴める三角ハンドルを描く。
+    /// </summary>
     private void DrawExportRange(SKCanvas canvas, int width, float height)
     {
         if (Project is null)
@@ -342,21 +352,66 @@ public partial class TimelineControl : UserControl
         if (end <= start)
             return;
 
-        var x0 = (float)(start * PixelsPerSecond);
-        var x1 = (float)(end * PixelsPerSecond);
+        var x0 = ExportRangeGeometry.StartX(start, PixelsPerSecond);
+        var x1 = ExportRangeGeometry.EndX(end, PixelsPerSecond);
         using var dimPaint = new SKPaint { Color = SKColors.Black.WithAlpha(90) };
         if (x0 > 0)
             canvas.DrawRect(0, 0, x0, height, dimPaint);
         if (x1 < width)
             canvas.DrawRect(x1, 0, width - x1, height, dimPaint);
-        // 範囲内は選択色で薄く染め、In/Out の縁はアクセントで示す。
+        // 範囲内は選択色で薄く染める。矩形の第3引数は幅（右端ではない）——
+        // 座標計算は ExportRangeGeometry.FillRect に寄せてテストで担保する。
         using var rangePaint = new SKPaint { Color = ColorSelectionFill.WithAlpha(64) };
-        canvas.DrawRect(x0, 0, x1, height, rangePaint);
+        var (fillX, fillWidth) = ExportRangeGeometry.FillRect(start, end, PixelsPerSecond);
+        canvas.DrawRect(fillX, 0, fillWidth, height, rangePaint);
 
-        using var inPaint = new SKPaint { Color = ColorAccent, StrokeWidth = 2 };
-        using var outPaint = new SKPaint { Color = ColorAccent, StrokeWidth = 2 };
-        canvas.DrawLine(x0, 0, x0, height, inPaint);
-        canvas.DrawLine(x1, 0, x1, height, outPaint);
+        // In/Out の線は再生ヘッドより細く・薄く引く（ヘッドは幅2・不透明）。
+        using var linePaint = new SKPaint
+        {
+            Color = ColorAccent.WithAlpha(150),
+            StrokeWidth = 1,
+            IsAntialias = true
+        };
+        canvas.DrawLine(x0, 0, x0, height, linePaint);
+        canvas.DrawLine(x1, 0, x1, height, linePaint);
+
+        // ルーラーの三角ハンドル（マーカー旗と同じ形）。ドラッグ中は濃くする。
+        DrawRangeHandle(canvas, x0, _dragMode == DragMode.ExportIn);
+        DrawRangeHandle(canvas, x1, _dragMode == DragMode.ExportOut);
+    }
+
+    /// <summary>書き出し範囲の三角ハンドルを1つ描く。</summary>
+    private void DrawRangeHandle(SKCanvas canvas, float centerX, bool active)
+    {
+        using var paint = new SKPaint
+        {
+            Color = active ? ColorAccent : ColorAccentHover,
+            IsAntialias = true
+        };
+        using var path = new SKPath();
+        var points = ExportRangeGeometry.TrianglePoints(centerX);
+        path.MoveTo(points[0].X, points[0].Y);
+        path.LineTo(points[1].X, points[1].Y);
+        path.LineTo(points[2].X, points[2].Y);
+        path.Close();
+        canvas.DrawPath(path, paint);
+    }
+
+    /// <summary>
+    /// 書き出し範囲のハンドルが表示されているか（全体が範囲のときは表示されない。
+    /// DrawExportRange の早期 return と同じ条件）。ドラッグの当たり判定に使う。
+    /// </summary>
+    private bool IsExportRangeVisible(out double start, out double end)
+    {
+        start = 0;
+        end = 0;
+        if (Project is null)
+            return false;
+        start = Project.EffectiveExportInSeconds;
+        end = Project.EffectiveExportOutSeconds;
+        if (start <= 0 && end >= Project.DurationSeconds)
+            return false;
+        return end > start;
     }
 
     private void DrawRuler(SKCanvas canvas, int width)
@@ -540,6 +595,9 @@ public partial class TimelineControl : UserControl
             var label = Math.Abs(clip.Speed - 1.0) > 1e-9
                 ? $"{clip.Name} ×{clip.Speed:0.##}"
                 : clip.Name;
+            // ミュート中の音声つきクリップは名前に印を付ける（音が出ない理由をタイムライン上で分かるように）。
+            if (clip.IsMuted && clip.Kind is ClipKind.Audio or ClipKind.Video)
+                label += "（ミュート）";
             canvas.DrawText(label, rect.Left + 6, rect.Top + 18, textPaint);
         }
     }
@@ -684,6 +742,23 @@ public partial class TimelineControl : UserControl
 
         if (pos.Y < HeaderHeight)
         {
+            // 書き出し範囲の三角ハンドルを掴んだら範囲のドラッグ。
+            // 掴めるのはルーラー上の三角周辺だけ（当たり判定は Core 側）。
+            if (IsExportRangeVisible(out var rangeStart, out var rangeEnd))
+            {
+                var handle = ExportRangeGeometry.HitTestHandle(
+                    pos.X, pos.Y, rangeStart, rangeEnd, PixelsPerSecond, HeaderHeight);
+                if (handle == ExportRangeGeometry.RangeHandle.In)
+                {
+                    _dragMode = DragMode.ExportIn;
+                    return;
+                }
+                if (handle == ExportRangeGeometry.RangeHandle.Out)
+                {
+                    _dragMode = DragMode.ExportOut;
+                    return;
+                }
+            }
             // マーカーの旗を掴んだらマーカーのドラッグ（シークにはしない）。
             var hitMarker = HitTestMarker(pos);
             if (hitMarker is not null)
@@ -790,6 +865,26 @@ public partial class TimelineControl : UserControl
 
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
+        if (_dragMode is DragMode.ExportIn or DragMode.ExportOut)
+        {
+            if (Project is null)
+                return;
+            // 実際に動き始めたときだけ1回、アンドゥ用の合図を出す（マーカーと同じ）。
+            if (!_editSnapshotTaken)
+            {
+                _editSnapshotTaken = true;
+                EditStarted?.Invoke(this, EventArgs.Empty);
+            }
+            var rangePos = e.GetPosition(TimelineElement);
+            var seconds = Math.Max(0, rangePos.X / PixelsPerSecond);
+            if (_dragMode == DragMode.ExportIn)
+                ExportInDragged?.Invoke(this, seconds);
+            else
+                ExportOutDragged?.Invoke(this, seconds);
+            InvalidateTimeline();
+            return;
+        }
+
         if (_dragMode == DragMode.Seek)
         {
             var seekPos = e.GetPosition(TimelineElement);

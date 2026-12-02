@@ -27,6 +27,10 @@ public sealed class TimelineFrameRenderer : IFrameRenderer
     private readonly IStreamingFrameSource? _streamingSource;
     private readonly IAudioBandEnergyProvider? _bandProvider;
     private readonly IAudioVisualizationProvider? _visualizationProvider;
+    private readonly IMediaProbe? _mediaProbe;
+
+    /// <summary>素材パスごとの公称の長さ（秒）のキャッシュ。調べられなければ null（上限なし扱い）。</summary>
+    private readonly Dictionary<string, double?> _sourceDurationCache = new();
 
     /// <summary>エコー（残像）用の過去フレーム履歴。ClipCompositor と共有する。</summary>
     private readonly EchoHistory _echoHistory;
@@ -37,14 +41,44 @@ public sealed class TimelineFrameRenderer : IFrameRenderer
     public TimelineFrameRenderer(
         IVideoFrameSource frameSource, IStreamingFrameSource? streamingSource = null,
         IAudioBandEnergyProvider? bandProvider = null,
-        IAudioVisualizationProvider? visualizationProvider = null)
+        IAudioVisualizationProvider? visualizationProvider = null,
+        IMediaProbe? mediaProbe = null)
     {
         _frameSource = frameSource;
         _streamingSource = streamingSource;
         _bandProvider = bandProvider;
         _visualizationProvider = visualizationProvider;
+        _mediaProbe = mediaProbe;
         _echoHistory = new EchoHistory();
         _compositor = new ClipCompositor(_echoHistory);
+    }
+
+    /// <summary>
+    /// 素材の公称の長さ（秒）。プローブが無い・失敗した場合は null（＝上限を設けない）。
+    /// クリップの使用範囲が素材の公称長を超えている場合、その超過分は「素材が無い」
+    /// 区間であり、終端保持で最終フレームを引き延ばして見せるべきではない。
+    /// 終端保持は公称長の中で実フレームが少し足りないドリフト専用で、公称長を
+    /// 超えた要求は素材の外なので描かない（背景になる）。
+    /// </summary>
+    private async Task<double?> GetSourceDurationSecondsAsync(string sourcePath, CancellationToken ct)
+    {
+        if (_mediaProbe is null)
+            return null;
+        if (_sourceDurationCache.TryGetValue(sourcePath, out var cached))
+            return cached;
+        double? duration = null;
+        try
+        {
+            var info = await _mediaProbe.ProbeAsync(sourcePath, ct).ConfigureAwait(false);
+            if (info.HasVideo && info.Duration > TimeSpan.Zero)
+                duration = info.Duration.TotalSeconds;
+        }
+        catch
+        {
+            // 調べられない素材は従来どおり上限なしで描く。
+        }
+        _sourceDurationCache[sourcePath] = duration;
+        return duration;
     }
 
     public async Task<SKBitmap> RenderFrameAsync(
@@ -102,6 +136,13 @@ public sealed class TimelineFrameRenderer : IFrameRenderer
         // 任せていたが、写像側で使用範囲に丸める方が安全（範囲外の時刻は端のフレームに
         // なる。ディゾルブ区間では端フレームが薄く重なるだけで、見た目の差はほぼ無い）。
         var sourceTime = clip.GetSourceTimeSeconds(timeSeconds);
+
+        // 素材の公称長を超えた時刻は素材の外。終端保持に最終フレームを
+        // 引き延ばさせず、何も描かない（背景）。公称長の中で実フレームが
+        // 足りないだけのドリフトは、この判定を通って従来どおり保持される。
+        if (await GetSourceDurationSecondsAsync(clip.SourcePath, ct).ConfigureAwait(false) is { } sourceDuration
+            && sourceTime > sourceDuration + 1e-6)
+            return;
 
         // まず常駐ストリームから取る。失敗したら単発抽出にフォールバックする。
         if (_streamingSource is not null)

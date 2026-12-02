@@ -43,7 +43,7 @@ public partial class App : Application
         var activityAnalyzer = new AudioActivityAnalyzer();
         _streamingFrameSource = new StreamingFrameSource(ffmpegSettings, mediaProbe);
 
-        IFrameRenderer frameRenderer = new TimelineFrameRenderer(thumbnailService, _streamingFrameSource, bandProvider, bandProvider);
+        IFrameRenderer frameRenderer = new TimelineFrameRenderer(thumbnailService, _streamingFrameSource, bandProvider, bandProvider, mediaProbe);
         var previewRenderer = new PreviewRenderer(frameRenderer);
         ITimelineExporter timelineExporter = new FrameSequenceExporter(frameRenderer, ffmpegSettings, mediaProbe, peakAnalyzer, activityAnalyzer);
 

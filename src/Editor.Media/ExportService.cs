@@ -30,7 +30,8 @@ public sealed class ExportService
     /// が正のとき、音声フェードを適用する。包絡はタイムライン書き出しと同じ
     /// Core の AudioGainEnvelope のブレークポイント列から同じ volume フィルタを
     /// 組むため、プレビュー・タイムライン書き出し・単一クリップ書き出しで
-    /// フェードの効き方が一致する。ダッキングは適用しない：ダッキングは
+    /// フェードの効き方が一致する。muted が true のときは音声を一切出力しない
+    /// （-an。クリップのミュート設定を通すためのもの）。ダッキングは適用しない：ダッキングは
     /// プロジェクト内の別クリップ（トリガー）の鳴っている区間を必要とするが、
     /// この経路はプロジェクトもトリガー解析（IAudioActivityProvider）も
     /// 受け取らない単一素材の切り出しであり、対象外とする。
@@ -46,7 +47,8 @@ public sealed class ExportService
         bool reverse = false,
         double speed = 1.0,
         double audioFadeInSeconds = 0,
-        double audioFadeOutSeconds = 0)
+        double audioFadeOutSeconds = 0,
+        bool muted = false)
     {
         if (!File.Exists(sourcePath))
             throw new FileNotFoundException("素材ファイルが見つかりません。", sourcePath);
@@ -55,12 +57,17 @@ public sealed class ExportService
         var clampedSpeed = Clip.ClampSpeed(speed);
         var outputDuration = durationSeconds / clampedSpeed;
         var envelope = BuildFadeEnvelope(audioFadeInSeconds, audioFadeOutSeconds, outputDuration);
-        var filters = BuildFilterArguments(reverse, clampedSpeed, envelope);
+        var filters = BuildFilterArguments(reverse, clampedSpeed, envelope, muted);
+        // ミュート時は音声ストリーム自体を出力しない（-an）。音声フィルタは
+        // BuildFilterArguments 側でも付けない（-an と -af は併用できない）。
+        var audioArgs = muted
+            ? "-an"
+            : FormattableString.Invariant($"-c:a aac -b:a {settings.AudioBitrateKbps}k");
         var args = FormattableString.Invariant($"-y -ss {inPointSeconds:F3} -i \"{sourcePath}\" -t {outputDuration:F3}") +
                    $"{filters} " +
                    $"-c:v libx264 -preset {settings.Preset} -crf {settings.Crf} " +
                    $"-pix_fmt yuv420p -r {settings.FrameRate} -s {settings.Width}x{settings.Height} " +
-                   $"-c:a aac -b:a {settings.AudioBitrateKbps}k -movflags +faststart \"{outputPath}\"";
+                   $"{audioArgs} -movflags +faststart \"{outputPath}\"";
 
         var exitCode = await FfmpegProcess.RunWithProgressAsync(
             _settings.FfmpegExePath, args, outputDuration, progress, ct).ConfigureAwait(false);
@@ -112,7 +119,8 @@ public sealed class ExportService
     /// 映像フィルタが無い場合は -vf 自体を付けない。
     /// </summary>
     internal static string BuildFilterArguments(
-        bool reverse, double speed, IReadOnlyList<GainBreakpoint>? envelope = null)
+        bool reverse, double speed, IReadOnlyList<GainBreakpoint>? envelope = null,
+        bool muted = false)
     {
         var clamped = Clip.ClampSpeed(speed);
         var hasSpeed = Math.Abs(clamped - 1.0) > 1e-9;
@@ -124,13 +132,16 @@ public sealed class ExportService
             video.Add(FormattableString.Invariant($"setpts=PTS/{clamped:F3}"));
 
         var audio = new List<string>();
-        if (reverse)
-            audio.Add("areverse");
-        if (hasSpeed)
-            audio.Add(AtempoChain(clamped));
-        var envelopeFilter = AudioGainEnvelope.BuildVolumeFilter(envelope);
-        if (envelopeFilter.Length > 0)
-            audio.Add(envelopeFilter);
+        if (!muted)
+        {
+            if (reverse)
+                audio.Add("areverse");
+            if (hasSpeed)
+                audio.Add(AtempoChain(clamped));
+            var envelopeFilter = AudioGainEnvelope.BuildVolumeFilter(envelope);
+            if (envelopeFilter.Length > 0)
+                audio.Add(envelopeFilter);
+        }
 
         var parts = new List<string>();
         if (video.Count > 0)

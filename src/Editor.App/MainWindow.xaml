@@ -659,6 +659,12 @@
               <TextBlock Text="しきい値以下の音が最短無音以上続いた区間を、両端に余白を残して切り取ります。検出結果を確認してから「適用」を押してください（1回の操作でアンドゥできます）。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,4,0,0" />
             </StackPanel>
 
+            <TextBlock Text="ミュート" FontWeight="SemiBold" Margin="0,12,0,4" Foreground="{StaticResource AppForeground}" />
+            <StackPanel IsEnabled="{Binding HasAudioClip}">
+              <CheckBox Content="音声をミュートする" IsChecked="{Binding SelectedClipIsMuted, Mode=TwoWay}" Foreground="{StaticResource AppForeground}" />
+              <TextBlock Text="このクリップの音を消します。映像には影響しません。プレビューと書き出しの両方に反映され、タイムラインのクリップ名に「（ミュート）」と表示されます。動画素材に入っている音を消したいときはこれを使ってください。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,4,0,0" />
+            </StackPanel>
+
             <TextBlock Text="ノイズ除去" FontWeight="SemiBold" Margin="0,12,0,4" Foreground="{StaticResource AppForeground}" />
             <StackPanel IsEnabled="{Binding HasAudioClip}">
               <CheckBox Content="ノイズ除去を有効にする" IsChecked="{Binding SelectedClipNoiseReductionEnabled, Mode=TwoWay}" Foreground="{StaticResource AppForeground}" />

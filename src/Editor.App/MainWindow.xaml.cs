@@ -54,6 +54,8 @@ public partial class MainWindow : Window
         TimelineControl.ClipSelected += (_, clip) => _viewModel.SelectedClip = clip;
         TimelineControl.ClipToggleRequested += (_, clip) => _viewModel.ToggleClipSelection(clip);
         TimelineControl.MarkerSelected += (_, marker) => _viewModel.SelectMarker(marker);
+        TimelineControl.ExportInDragged += (_, time) => _viewModel.ExportInSeconds = time;
+        TimelineControl.ExportOutDragged += (_, time) => _viewModel.ExportOutSeconds = time;
         TimelineControl.AddMarkerRequested += (_, _) => _viewModel.AddMarkerAtPlayhead();
         TimelineControl.PreviousMarkerRequested += (_, _) => _viewModel.JumpToPreviousMarker();
         TimelineControl.NextMarkerRequested += (_, _) => _viewModel.JumpToNextMarker();

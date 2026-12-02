@@ -823,6 +823,15 @@ public sealed class Clip
     /// </summary>
     public bool IsReversed { get; set; }
 
+    /// <summary>
+    /// 音声をミュートするか。ON のとき、このクリップの音はプレビューでも
+    /// 書き出しでも鳴らない（映像には影響しない）。トラック側のミュート
+    /// （Track.IsMuted）とは独立で、どちらか一方でも ON なら無音になる。
+    /// 旧プロジェクト（JSON に項目無し）は false として開ける
+    /// （System.Text.Json は欠けた項目を既定値で補う）。
+    /// </summary>
+    public bool IsMuted { get; set; }
+
     /// <summary>再生速度の最小値（倍率）。これより遅くはしない。</summary>
     public const double MinSpeed = 0.1;
 
