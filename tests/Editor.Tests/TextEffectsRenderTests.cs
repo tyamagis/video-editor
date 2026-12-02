@@ -276,7 +276,19 @@ public sealed class TextEffectsRenderTests
         using var plain = await RenderTextAsync(MakeTextClip(fontColorHex: "#FFFF0000"));
         using var mono = await RenderTextAsync(MakeTextClip(
             new ClipEffect { Kind = EffectKind.Monochrome, Amount = 1 }, fontColorHex: "#FFFF0000"));
-        Assert.Equal(GlyphBounds(plain), GlyphBounds(mono));
+        var plainBounds = GlyphBounds(plain);
+        var monoBounds = GlyphBounds(mono);
+        Assert.NotNull(plainBounds);
+        Assert.NotNull(monoBounds);
+        // 意図は「白黒化で文字が移動・欠損しない」こと。ただし外接矩形は
+        // Red>10 の画素で取るため、グレースケール化で最端のアンチエイリアス
+        // 画素の Red が閾値を割ると 1px だけ縮むことがある（Windows では
+        // 右端で実際に発生した。ラスタライズ差でも起こりうる）。各辺 ±1px は
+        // 許容し、それ以上の移動・縮小は欠損として弾く。
+        Assert.InRange(Math.Abs(monoBounds!.Value.MinX - plainBounds!.Value.MinX), 0, 1);
+        Assert.InRange(Math.Abs(monoBounds.Value.MinY - plainBounds.Value.MinY), 0, 1);
+        Assert.InRange(Math.Abs(monoBounds.Value.MaxX - plainBounds.Value.MaxX), 0, 1);
+        Assert.InRange(Math.Abs(monoBounds.Value.MaxY - plainBounds.Value.MaxY), 0, 1);
     }
 
     /// <summary>ポスタリゼーション・ノイズ・フィルムグレイン：文字の画素値が変わる。</summary>

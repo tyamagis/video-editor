@@ -30,6 +30,13 @@
 // 1フレームでもデコードできたセッションが終端に達したら、最終フレームを
 // 保持して終端以降の要求に返し続ける（張り直しもしない）。チャンクキャッシュ
 // 側でも、終端まで読んだチャンクは同じく最終フレームを保持して返す。
+// 保持の判定は「最終フレームのラベル時刻」だけでは不十分で、要求レートが
+// 素材 fps より高い場合（例：24fps 素材を 30fps で書き出す）、フレームが
+// 実時刻より先行して消費され、要求時刻がラベル時刻に届く前に終端に達する。
+// その場合にラベル時刻で判定すると保持が外れ、張り直し→再生し直しの
+// 巻き戻りリピートになる。そこで「終端を発見した要求時刻」も保持の
+// 基準に加える（それ以降の前進要求は終端以降とみなす。終端より前への
+// 巻き戻し要求はどちらの基準にも届かないため、従来どおり張り直す）。
 
 using System.Diagnostics;
 using Editor.Core;
@@ -158,10 +165,15 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
             // 終端まで読み切ったセッションが最終フレームを保持していて、要求が
             // その時刻以降なら、張り直さずに最終フレームを返す。終端より前への
             // 要求は従来どおり張り直す（下の CanServe が Ended を弾いて進む）。
+            // 保持の基準は最終フレームのラベル時刻と、終端を発見した要求時刻の
+            // 両方（どちらか届けば保持）。要求レートが素材 fps より高いと
+            // フレームが先行消費され、ラベル時刻より手前で終端に達するため、
+            // ラベル時刻だけでは保持が外れて巻き戻りリピートになる。
             if (_sessions.TryGetValue(key, out var endedSession)
                 && endedSession.Ended
                 && endedSession.LastFrame is not null
-                && timeSeconds >= endedSession.LastFrameTime - 1e-6)
+                && (timeSeconds >= endedSession.LastFrameTime - 1e-6
+                    || timeSeconds >= endedSession.EndedAtRequestTime - 1e-6))
             {
                 TouchSession(key);
                 return new VideoFrameData(
@@ -190,6 +202,7 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
                         continue;
                     }
                     session.Ended = true;
+                    session.EndedAtRequestTime = timeSeconds;
                     // 終端まで読んだ。1フレームでも読めていれば、終端を超えた
                     // 要求には最終フレームを保持して返す（黒フレームにしない）。
                     // 1フレームも読めなかった場合だけ従来どおり null。
@@ -641,6 +654,8 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
         public int NextIndex { get; set; }
         public double LastTime { get; set; }
         public bool Ended { get; set; }
+        /// <summary>終端（読み切って null が返った）を発見したときの要求時刻。終端保持の判定に使う（LastFrameTime のラベルは要求レートが素材 fps より高いと要求時刻より先に進んでしまうため）。</summary>
+        public double EndedAtRequestTime { get; set; }
         /// <summary>このセッションで最後にデコードできたフレーム（終端以降の要求に保持して返す用）。</summary>
         public byte[]? LastFrame { get; set; }
         /// <summary>LastFrame に付けた素材内時刻（StartSeconds + 番号 / fps のラベル）。</summary>

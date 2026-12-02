@@ -177,7 +177,11 @@ public sealed class MarkerTests
         // 旧版で保存された形（Markers の行が無い JSON）を再現する。
         // Markers は最後に書かれるプロパティのため後ろにカンマが無い
         // （途中にある場合も想定して両方の形を消す）。
-        var oldJson = json.Replace("\"Markers\": [],\n", string.Empty)
+        // 改行コードはプラットフォームで違う（Windows は \r\n）ため、
+        // 先に \n へ正規化してから置換する（そのまま置換すると Windows で
+        // 空振りし、このテスト自体の事前確認で落ちる）。
+        var oldJson = json.Replace("\r\n", "\n")
+            .Replace("\"Markers\": [],\n", string.Empty)
             .Replace(",\n  \"Markers\": []", string.Empty);
         Assert.DoesNotContain("Markers", oldJson); // 置換が効いていること（効かなければこのテストは無意味）。
 

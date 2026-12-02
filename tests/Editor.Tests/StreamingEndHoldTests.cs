@@ -121,6 +121,88 @@ public sealed class StreamingEndHoldTests
         Assert.NotEqual(held!.Bgra, rewound.Bgra);
     }
 
+    /// <summary>
+    /// 24fps 素材を 30fps 書き出しの要求レートで駆動した場合の末尾。
+    /// 要求レートが素材 fps より高いとフレームが実時刻より先行して消費され、
+    /// 要求時刻が最終フレームのラベル時刻（≒素材の長さ）に届く前に終端に
+    /// 達する。終端保持がラベル時刻だけで判定されると保持が外れ、セッションの
+    /// 張り直しで末尾が巻き戻って繰り返された（実地確認で報告された症状）。
+    /// 終端到達後は最終フレームに張り付き、巻き戻らないこと。
+    /// </summary>
+    [Fact]
+    public async Task ExportRateAboveSourceFps_TailHoldsLastFrameWithoutRewind()
+    {
+        if (!await IsFfmpegAvailableAsync())
+            return;
+
+        using var temp = new TempDirectory();
+        var sourcePath = temp.File("fps24.mp4");
+        // 映像は 24fps で 239 フレーム（≒9.958秒）、音声でコンテナは 10.0 秒。
+        var args = "-y -f lavfi -i testsrc=duration=9.9583:size=160x120:rate=24 " +
+                   "-f lavfi -i anullsrc=channel_layout=stereo:sample_rate=44100 " +
+                   $"-t 10.0 -c:v libx264 -pix_fmt yuv420p -g 250 -c:a aac \"{sourcePath}\"";
+        var gen = await FfmpegProcess.RunAsync("ffmpeg", args);
+        if (gen.ExitCode != 0)
+            throw new InvalidOperationException($"テスト動画の生成に失敗しました: {gen.StandardError}");
+
+        var info = await new MediaProbe(new FfmpegSettings()).ProbeAsync(sourcePath);
+        Assert.Equal(24.0, info.FrameRate, 3);
+
+        // 参照：1回のデコードで全フレームを順に読み、ハッシュ→実フレーム番号。
+        var reference = new Dictionary<string, int>();
+        {
+            var outHeight = Math.Max(2, (int)Math.Round(info.Height * (double)Width / info.Width));
+            var frameBytes = Width * outHeight * 4;
+            var startInfo = FfmpegProcess.CreateStartInfo(new FfmpegSettings().FfmpegExePath,
+                $"-nostdin -loglevel error -i \"{sourcePath}\" -an -vf scale={Width}:{outHeight} -pix_fmt bgra -f rawvideo -");
+            using var process = new System.Diagnostics.Process { StartInfo = startInfo };
+            process.Start();
+            _ = process.StandardError.ReadToEndAsync();
+            var stream = process.StandardOutput.BaseStream;
+            var buffer = new byte[frameBytes];
+            var index = 0;
+            while (true)
+            {
+                var read = 0;
+                while (read < frameBytes)
+                {
+                    var n = await stream.ReadAsync(buffer.AsMemory(read));
+                    if (n == 0)
+                        break;
+                    read += n;
+                }
+                if (read < frameBytes)
+                    break;
+                reference[Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(buffer))] = index++;
+            }
+            await process.WaitForExitAsync();
+            Assert.Equal(239, index);
+        }
+        var lastIndex = reference.Count - 1;
+
+        // 書き出しと同じ駆動：t_i = i/30 を単調に要求する。
+        using var source = NewSource();
+        var totalFrames = (int)Math.Ceiling(info.Duration.TotalSeconds * 30);
+        var indices = new List<int>(totalFrames);
+        for (var i = 0; i < totalFrames; i++)
+        {
+            var frame = await source.GetFrameAsync(sourcePath, i / 30.0, Width);
+            Assert.NotNull(frame);
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(frame!.Bgra));
+            Assert.True(reference.TryGetValue(hash, out var idx), $"i={i}: 参照に無いフレームが返った");
+            indices.Add(idx);
+        }
+
+        // 巻き戻らない（単調非減少）こと、最後は最終フレームに張り付くこと。
+        for (var i = 1; i < indices.Count; i++)
+            Assert.True(indices[i] >= indices[i - 1],
+                $"i={i}: {indices[i - 1]} -> {indices[i]} へ巻き戻った");
+        Assert.Equal(lastIndex, indices[^1]);
+        var firstLast = indices.IndexOf(lastIndex);
+        Assert.True(indices.Skip(firstLast).All(x => x == lastIndex),
+            "最終フレーム到達後に別のフレームが混ざった");
+    }
+
     [Fact]
     public async Task DeclaredLengthExceedsFrameSupply_TailIsLastFrameNotNull()
     {
