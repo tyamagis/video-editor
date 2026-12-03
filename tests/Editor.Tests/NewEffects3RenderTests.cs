@@ -101,14 +101,14 @@ public sealed class NewEffects3RenderTests
         var clip = new Clip
         {
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             SourcePath = pattern
         };
         clip.Effects.Add(effect);
         project.Tracks.Add(new Track { Clips = { clip } });
         var renderer = new TimelineFrameRenderer(new PatternFrameSource());
-        return await renderer.RenderFrameAsync(project, timeSeconds, Width, Height);
+        return await renderer.RenderFrameAsync(project, timeSeconds * 30, Width, Height);
     }
 
     private static async Task<SKBitmap> RenderPlainAsync(string pattern = "pattern-circle")
@@ -121,16 +121,16 @@ public sealed class NewEffects3RenderTests
         var video = new Clip
         {
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             SourcePath = "pattern-black"
         };
         project.Tracks.Add(new Track { Clips = { video } });
         var text = new Clip
         {
             Kind = ClipKind.Text,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             Text = "A",
             FontFamily = string.Empty,
             FontSize = 48,
@@ -140,7 +140,7 @@ public sealed class NewEffects3RenderTests
             text.Effects.Add(effect);
         project.Tracks.Add(new Track { Clips = { text } });
         var renderer = new TimelineFrameRenderer(new PatternFrameSource());
-        return await renderer.RenderFrameAsync(project, timeSeconds, Width, Height);
+        return await renderer.RenderFrameAsync(project, timeSeconds * 30, Width, Height);
     }
 
     /// <summary>2枚のビットマップがどこか1画素でも違うこと。</summary>

@@ -4,12 +4,14 @@
 // 同じブレークポイント列を読む。両経路が同じ包絡を使うため、プレビューと書き出しで
 // フェード／ダッキングの効き方が一致する。
 //
-// フェード長の解釈：タイムライン秒。クリップのタイムライン上の長さ
-// （DurationSeconds）に対して先頭からフェードイン、末尾からフェードアウトする。
-// 素材秒にすると速度変更で聞こえる長さが変わってしまう（2倍速で素材2秒分＝
-// タイムライン1秒）ため、「タイムラインで何秒かけて聞こえ始めるか」という
-// 編集上の意味に合わせてタイムライン秒を採用する。逆再生でも向きは
+// フェード長の解釈：タイムラインフレーム。クリップのタイムライン上の長さ
+// （DurationFrames）に対して先頭からフェードイン、末尾からフェードアウトする。
+// 素材の時間にすると速度変更で聞こえる長さが変わってしまう（2倍速で素材2秒分＝
+// タイムライン1秒）ため、「タイムラインで何フレームかけて聞こえ始めるか」という
+// 編集上の意味に合わせてタイムラインフレームを採用する。逆再生でも向きは
 // タイムライン基準（先頭がフェードイン）で、素材の向きには引きずられない。
+// 包絡そのものの計算（ランプ・台形）は音声レンダリングの都合で秒ドメインのまま
+// であり、クリップのフレーム情報はこのファイルの境界で秒へ換算してから使う。
 //
 // ダッキングの適用順序（書き出しフィルタ）：包絡は線形ゲインのため、
 // ノーマライズ（固定ゲイン）と掛け算で合成でき、順序は結果に影響しない。
@@ -40,6 +42,16 @@ public sealed record AudioSegment(double StartSeconds, double EndSeconds)
 
 /// <summary>ゲイン包絡のブレークポイント1点。時刻はクリップ先頭からの相対秒（タイムライン秒）。</summary>
 public sealed record GainBreakpoint(double TimeSeconds, double Gain);
+
+/// <summary>
+/// 単一クリップ書き出しに適用するダッキングの指定（トリガーを1本指定する
+/// 方式）。トリガー区間は書き出し対象クリップのローカルタイムライン秒
+/// （クリップ先頭を 0）で表す。 下げる量・アタック・リリースは対象クリップの
+/// ダッキング設定をそのまま使う（全体ミックスと同じ値・同じクランプ）。
+/// </summary>
+public sealed record SingleClipDucking(
+    double AmountDb, double AttackSeconds, double ReleaseSeconds,
+    IReadOnlyList<AudioSegment> TriggerIntervalsLocalSeconds);
 
 /// <summary>フェードとダッキングのゲイン包絡計算。状態を持たない純粋関数。</summary>
 public static class AudioGainEnvelope
@@ -195,31 +207,45 @@ public static class AudioGainEnvelope
 
     // --- 合成包絡（フェード × ダッキング） ---
 
+    /// <summary>クリップのフェードイン長を秒にする（フレーム → 秒の境界換算、上限60秒）。</summary>
+    private static double FadeInSeconds(Clip clip, int frameRate)
+        => ClampFadeSeconds(clip.AudioFadeInFrames / (double)FrameTime.EffectiveFrameRate(frameRate));
+
+    /// <summary>クリップのフェードアウト長を秒にする（フレーム → 秒の境界換算、上限60秒）。</summary>
+    private static double FadeOutSeconds(Clip clip, int frameRate)
+        => ClampFadeSeconds(clip.AudioFadeOutFrames / (double)FrameTime.EffectiveFrameRate(frameRate));
+
     /// <summary>
-    /// タイムライン時刻における合成ゲイン（フェード × ダッキング、線形）。
+    /// フレーム位置における合成ゲイン（フェード × ダッキング、線形）。
     /// クリップ範囲外は 0。トリガー区間はタイムライン絶対秒で渡す。
     /// ダッキング対象でないクリップではダッキングは掛からない（フェードのみ）。
+    /// 位置の判定はフレームで行い、包絡の計算は秒へ換算してから行う。
     /// </summary>
-    public static double CombinedGainAt(Clip clip, double timelineSeconds, IReadOnlyList<AudioSegment> triggerIntervals)
+    public static double CombinedGainAt(Clip clip, double timelineFrame, IReadOnlyList<AudioSegment> triggerIntervals, int frameRate)
     {
-        if (timelineSeconds < clip.StartSeconds || timelineSeconds > clip.EndSeconds)
+        if (timelineFrame < clip.StartFrame || timelineFrame > clip.EndFrame)
             return 0;
-        var local = timelineSeconds - clip.StartSeconds;
-        var gain = FadeGainAt(clip.AudioFadeInSeconds, clip.AudioFadeOutSeconds, clip.DurationSeconds, local);
+        var fps = FrameTime.EffectiveFrameRate(frameRate);
+        var localSeconds = (timelineFrame - clip.StartFrame) / fps;
+        var durationSeconds = clip.DurationFrames / (double)fps;
+        var gain = FadeGainAt(FadeInSeconds(clip, frameRate), FadeOutSeconds(clip, frameRate), durationSeconds, localSeconds);
         if (clip.DuckingRole == DuckingRole.Target && triggerIntervals.Count > 0)
-            gain *= DuckGainAt(timelineSeconds, triggerIntervals,
+            gain *= DuckGainAt(timelineFrame / fps, triggerIntervals,
                 clip.DuckingAmountDb, clip.DuckingAttackSeconds, clip.DuckingReleaseSeconds);
         return gain;
     }
 
     /// <summary>このクリップに包絡（フェード、または効くダッキング）があるか。</summary>
-    public static bool HasEnvelope(Clip clip, IReadOnlyList<AudioSegment> triggerIntervals)
+    public static bool HasEnvelope(Clip clip, IReadOnlyList<AudioSegment> triggerIntervals, int frameRate)
     {
-        if (clip.AudioFadeInSeconds > 0 || clip.AudioFadeOutSeconds > 0)
+        if (clip.AudioFadeInFrames > 0 || clip.AudioFadeOutFrames > 0)
             return true;
+        var fps = FrameTime.EffectiveFrameRate(frameRate);
+        var startSeconds = clip.StartFrame / (double)fps;
+        var endSeconds = clip.EndFrame / (double)fps;
         return clip.DuckingRole == DuckingRole.Target
             && ClampDuckAmountDb(clip.DuckingAmountDb) > 0
-            && triggerIntervals.Any(s => s.EndSeconds > clip.StartSeconds && s.StartSeconds < clip.EndSeconds + ClampReleaseSeconds(clip.DuckingReleaseSeconds));
+            && triggerIntervals.Any(s => s.EndSeconds > startSeconds && s.StartSeconds < endSeconds + ClampReleaseSeconds(clip.DuckingReleaseSeconds));
     }
 
     /// <summary>
@@ -231,17 +257,19 @@ public static class AudioGainEnvelope
     /// 2次曲線になるため線形補間は近似になる。ただしプレビューと書き出しは
     /// どちらもこのブレークポイント列だけを読むため、両経路の結果は一致する。
     /// </summary>
-    public static List<GainBreakpoint> BuildBreakpoints(Clip clip, IReadOnlyList<AudioSegment> triggerIntervals)
+    public static List<GainBreakpoint> BuildBreakpoints(Clip clip, IReadOnlyList<AudioSegment> triggerIntervals, int frameRate)
     {
-        var duration = Math.Max(0, clip.DurationSeconds);
+        var fps = FrameTime.EffectiveFrameRate(frameRate);
+        var duration = Math.Max(0, clip.DurationFrames) / (double)fps;
+        var clipStartSeconds = clip.StartFrame / (double)fps;
         var times = new SortedSet<double> { 0, duration };
         void AddLocal(double local)
         {
             if (local > 0 && local < duration)
                 times.Add(local);
         }
-        var fadeIn = Math.Min(ClampFadeSeconds(clip.AudioFadeInSeconds), duration);
-        var fadeOut = Math.Min(ClampFadeSeconds(clip.AudioFadeOutSeconds), duration);
+        var fadeIn = Math.Min(FadeInSeconds(clip, frameRate), duration);
+        var fadeOut = Math.Min(FadeOutSeconds(clip, frameRate), duration);
         AddLocal(fadeIn);
         AddLocal(duration - fadeOut);
 
@@ -251,15 +279,15 @@ public static class AudioGainEnvelope
             var release = ClampReleaseSeconds(clip.DuckingReleaseSeconds);
             foreach (var seg in MergeIntervals(triggerIntervals, attack + release))
             {
-                AddLocal(seg.StartSeconds - clip.StartSeconds);
-                AddLocal(seg.StartSeconds + attack - clip.StartSeconds);
-                AddLocal(seg.EndSeconds - clip.StartSeconds);
-                AddLocal(seg.EndSeconds + release - clip.StartSeconds);
+                AddLocal(seg.StartSeconds - clipStartSeconds);
+                AddLocal(seg.StartSeconds + attack - clipStartSeconds);
+                AddLocal(seg.EndSeconds - clipStartSeconds);
+                AddLocal(seg.EndSeconds + release - clipStartSeconds);
             }
         }
 
         return times
-            .Select(t => new GainBreakpoint(t, CombinedGainAt(clip, clip.StartSeconds + t, triggerIntervals)))
+            .Select(t => new GainBreakpoint(t, CombinedGainAt(clip, clip.StartFrame + t * fps, triggerIntervals, frameRate)))
             .ToList();
     }
 
@@ -345,23 +373,53 @@ public static class AudioGainEnvelope
 
     /// <summary>
     /// トリガークリップの「鳴っている区間」（素材相対秒。イン点を 0 とする）を
-    /// タイムライン絶対秒へ写す。写像は Clip.GetTimelineTimeSeconds（速度・逆再生を
+    /// タイムライン絶対秒へ写す。写像は Clip.GetTimelineFrame（速度・逆再生を
     /// 含む）を通るため、トリガー側の速度変更・逆再生でも対象側と時刻がそろう。
-    /// 結果はトリガークリップのタイムライン範囲に丸め、重なりをマージする。
+    /// 写像はフレーム量子化される（位置モデルがフレームのため）。結果は
+    /// トリガークリップのタイムライン範囲に丸め、重なりをマージする。
     /// </summary>
-    public static List<AudioSegment> MapTriggerSegmentsToTimeline(Clip triggerClip, IEnumerable<AudioSegment> sourceRelativeSegments)
+    public static List<AudioSegment> MapTriggerSegmentsToTimeline(Clip triggerClip, IEnumerable<AudioSegment> sourceRelativeSegments, int frameRate)
     {
+        var fps = FrameTime.EffectiveFrameRate(frameRate);
+        var inPointSeconds = triggerClip.GetInPointSeconds(frameRate);
+        var clipStartSeconds = triggerClip.StartFrame / (double)fps;
+        var clipEndSeconds = triggerClip.EndFrame / (double)fps;
         var mapped = new List<AudioSegment>();
         foreach (var seg in sourceRelativeSegments)
         {
-            var a = triggerClip.GetTimelineTimeSeconds(triggerClip.InPointSeconds + seg.StartSeconds);
-            var b = triggerClip.GetTimelineTimeSeconds(triggerClip.InPointSeconds + seg.EndSeconds);
-            var start = Math.Max(Math.Min(a, b), triggerClip.StartSeconds);
-            var end = Math.Min(Math.Max(a, b), triggerClip.EndSeconds);
+            var a = FrameTime.ToSeconds(triggerClip.GetTimelineFrame(inPointSeconds + seg.StartSeconds, frameRate), frameRate);
+            var b = FrameTime.ToSeconds(triggerClip.GetTimelineFrame(inPointSeconds + seg.EndSeconds, frameRate), frameRate);
+            var start = Math.Max(Math.Min(a, b), clipStartSeconds);
+            var end = Math.Min(Math.Max(a, b), clipEndSeconds);
             if (end > start)
                 mapped.Add(new AudioSegment(start, end));
         }
         return MergeIntervals(mapped);
+    }
+
+    /// <summary>
+    /// 指定された1本のトリガークリップの鳴っている区間（素材相対秒）を、
+    /// 対象クリップのローカルタイムライン秒へ写す。タイムラインへの写像は
+    /// MapTriggerSegmentsToTimeline（トリガー側の速度・逆再生を含む）を通し、
+    /// そこから対象クリップの開始秒を引く。対象の範囲で切り取らないのは、
+    /// 範囲の直前で鳴り終わったトリガーのリリースや、範囲前から鳴っている
+    /// トリガーのアタック済みの状態が、対象の先頭に正しく効くため
+    /// （DuckGainAt は区間の外側も含めて台形を評価する）。
+    /// トリガー＝対象自身の場合は空を返す（CollectTriggerIntervals と同じく、
+    /// 自分の音で自分は下げない）。
+    /// </summary>
+    public static List<AudioSegment> MapTriggerSegmentsToClipLocal(
+        Clip target, Clip trigger, IEnumerable<AudioSegment> triggerSourceRelativeSegments,
+        int frameRate)
+    {
+        if (trigger.Id == target.Id)
+            return new List<AudioSegment>();
+        var fps = FrameTime.EffectiveFrameRate(frameRate);
+        var targetStartSeconds = target.StartFrame / (double)fps;
+        return MapTriggerSegmentsToTimeline(trigger, triggerSourceRelativeSegments, frameRate)
+            .Select(s => new AudioSegment(
+                s.StartSeconds - targetStartSeconds, s.EndSeconds - targetStartSeconds))
+            .ToList();
     }
 
     /// <summary>
@@ -372,7 +430,8 @@ public static class AudioGainEnvelope
     /// </summary>
     public static List<AudioSegment> CollectTriggerIntervals(
         EditorProject project, Clip target,
-        Func<Clip, IReadOnlyList<AudioSegment>> activeSegmentsOf)
+        Func<Clip, IReadOnlyList<AudioSegment>> activeSegmentsOf,
+        int frameRate)
     {
         var all = new List<AudioSegment>();
         foreach (var trigger in project.Tracks.SelectMany(t => t.Clips))
@@ -381,7 +440,7 @@ public static class AudioGainEnvelope
                 continue;
             if (string.IsNullOrEmpty(trigger.SourcePath))
                 continue;
-            all.AddRange(MapTriggerSegmentsToTimeline(trigger, activeSegmentsOf(trigger)));
+            all.AddRange(MapTriggerSegmentsToTimeline(trigger, activeSegmentsOf(trigger), frameRate));
         }
         return MergeIntervals(all);
     }

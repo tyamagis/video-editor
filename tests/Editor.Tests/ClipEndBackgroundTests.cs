@@ -98,18 +98,18 @@ public sealed class ClipEndBackgroundTests
         {
             Kind = ClipKind.Video,
             SourcePath = "video.mp4",
-            StartSeconds = 0,
-            DurationSeconds = 4.0,
+            StartFrame = 0,
+            DurationFrames = 120,
         });
 
         var renderer = new TimelineFrameRenderer(
             new NullFrameSource(), new AlwaysFrameSource(), mediaProbe: new FixedProbe(2.0));
 
-        using var inside = await renderer.RenderFrameAsync(project, 1.0, Width, Height);
-        Assert.False(IsAllBlack(inside), "公称長内 (t=1.0) は描かれるはず");
+        using var inside = await renderer.RenderFrameAsync(project, 30, Width, Height);
+        Assert.False(IsAllBlack(inside), "公称長内 (フレーム30 = 1.0s) は描かれるはず");
 
-        using var beyond = await renderer.RenderFrameAsync(project, 3.0, Width, Height);
-        Assert.True(IsAllBlack(beyond), "公称長を超えた (t=3.0) は背景のはず");
+        using var beyond = await renderer.RenderFrameAsync(project, 90, Width, Height);
+        Assert.True(IsAllBlack(beyond), "公称長を超えた (フレーム90 = 3.0s) は背景のはず");
     }
 
     [Fact]
@@ -129,16 +129,16 @@ public sealed class ClipEndBackgroundTests
         {
             Kind = ClipKind.Video,
             SourcePath = sourcePath,
-            StartSeconds = 1.7,
-            DurationSeconds = 10.0,
+            StartFrame = 51,
+            DurationFrames = 300,
         });
         var atrack = project.AddTrack(TrackKind.Audio, "A1");
         atrack.Clips.Add(new Clip
         {
             Kind = ClipKind.Audio,
             SourcePath = sourcePath,
-            StartSeconds = 1.7,
-            DurationSeconds = 13.6,
+            StartFrame = 51,
+            DurationFrames = 408,
         });
 
         var settings = new FfmpegSettings();
@@ -147,22 +147,20 @@ public sealed class ClipEndBackgroundTests
             new NullFrameSource(), streaming, mediaProbe: new MediaProbe(settings));
 
         // 書き出しと同じ単調駆動（30fps、範囲はプロジェクト全体）。
-        var duration = project.DurationSeconds;
-        var totalFrames = (int)Math.Ceiling(duration * 30);
+        var totalFrames = (int)project.DurationFrames;
         var wanted = new Dictionary<double, SKBitmap>();
         for (var i = 0; i < totalFrames; i++)
         {
-            var t = i / 30.0;
-            var frame = await renderer.RenderFrameAsync(project, t, Width, Height);
-            if (t is 11.0 or 12.0 or 14.0)
-                wanted[t] = frame;
+            var frame = await renderer.RenderFrameAsync(project, i, Width, Height);
+            if (i is 330 or 360 or 420)
+                wanted[i] = frame;
             else
                 frame.Dispose();
         }
 
-        Assert.False(IsAllBlack(wanted[11.0]), "クリップ内 (t=11.0) は映像があるはず");
-        Assert.True(IsAllBlack(wanted[12.0]), "クリップ終了後 (t=12.0) は背景のはず");
-        Assert.True(IsAllBlack(wanted[14.0]), "クリップ終了後 (t=14.0) は背景のはず");
+        Assert.False(IsAllBlack(wanted[330]), "クリップ内 (フレーム330 = 11.0s) は映像があるはず");
+        Assert.True(IsAllBlack(wanted[360]), "クリップ終了後 (フレーム360 = 12.0s) は背景のはず");
+        Assert.True(IsAllBlack(wanted[420]), "クリップ終了後 (フレーム420 = 14.0s) は背景のはず");
         foreach (var frame in wanted.Values)
             frame.Dispose();
     }
@@ -186,8 +184,8 @@ public sealed class ClipEndBackgroundTests
         {
             Kind = ClipKind.Video,
             SourcePath = sourcePath,
-            StartSeconds = 0,
-            DurationSeconds = 13.0,
+            StartFrame = 0,
+            DurationFrames = 390,
         });
 
         var settings = new FfmpegSettings();
@@ -198,17 +196,16 @@ public sealed class ClipEndBackgroundTests
         var wanted = new Dictionary<double, SKBitmap>();
         for (var i = 0; i <= 13 * 30; i++)
         {
-            var t = i / 30.0;
-            var frame = await renderer.RenderFrameAsync(project, t, Width, Height);
-            if (t is 9.0 or 11.0 or 12.5)
-                wanted[t] = frame;
+            var frame = await renderer.RenderFrameAsync(project, i, Width, Height);
+            if (i is 270 or 330 or 375)
+                wanted[i] = frame;
             else
                 frame.Dispose();
         }
 
-        Assert.False(IsAllBlack(wanted[9.0]), "素材内 (t=9.0) は映像があるはず");
-        Assert.True(IsAllBlack(wanted[11.0]), "素材の公称長を超えた (t=11.0) は背景のはず");
-        Assert.True(IsAllBlack(wanted[12.5]), "素材の公称長を超えた (t=12.5) は背景のはず");
+        Assert.False(IsAllBlack(wanted[270]), "素材内 (フレーム270 = 9.0s) は映像があるはず");
+        Assert.True(IsAllBlack(wanted[330]), "素材の公称長を超えた (フレーム330 = 11.0s) は背景のはず");
+        Assert.True(IsAllBlack(wanted[375]), "素材の公称長を超えた (フレーム375 = 12.5s) は背景のはず");
         foreach (var frame in wanted.Values)
             frame.Dispose();
     }
@@ -233,8 +230,8 @@ public sealed class ClipEndBackgroundTests
         {
             Kind = ClipKind.Video,
             SourcePath = sourcePath,
-            StartSeconds = 0,
-            DurationSeconds = 4.0,
+            StartFrame = 0,
+            DurationFrames = 120,
         });
 
         var settings = new FfmpegSettings();
@@ -246,8 +243,8 @@ public sealed class ClipEndBackgroundTests
         SKBitmap? tail = null;
         for (var i = 0; i <= 39; i++)
         {
-            var t = i / 10.0;
-            var frame = await renderer.RenderFrameAsync(project, t, Width, Height);
+            // 0.1 秒刻み = 3 フレーム刻み（30fps）。
+            var frame = await renderer.RenderFrameAsync(project, i * 3.0, Width, Height);
             if (i == 39)
                 tail = frame;
             else

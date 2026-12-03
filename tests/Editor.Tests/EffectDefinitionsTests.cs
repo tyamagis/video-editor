@@ -137,7 +137,7 @@ public sealed class EffectDefinitionsTests
     public void NewKinds_KeyframeEvaluation(EffectKind kind, bool isAmount, double fixedValue, double keyedValue)
     {
         var parameter = ClipEffect.KeyframeParameterName(kind, isAmount);
-        var clip = new Clip { StartSeconds = 0, DurationSeconds = 10 };
+        var clip = new Clip { StartFrame = 0, DurationFrames = 300 };
         var effect = new ClipEffect { Kind = kind, Amount = fixedValue, Radius = fixedValue };
         clip.Effects.Add(effect);
         clip.KeyframeTracks.Add(new KeyframeTrack
@@ -145,13 +145,13 @@ public sealed class EffectDefinitionsTests
             ParameterName = parameter,
             Keyframes =
             {
-                new Keyframe { TimeSeconds = 0, Value = fixedValue },
-                new Keyframe { TimeSeconds = 2, Value = keyedValue }
+                new Keyframe { TimeFrames = 0, Value = fixedValue },
+                new Keyframe { TimeFrames = 60, Value = keyedValue }
             }
         });
 
         var atStart = TimelineEvaluator.EvaluateClip(clip, 0);
-        var atEnd = TimelineEvaluator.EvaluateClip(clip, 2);
+        var atEnd = TimelineEvaluator.EvaluateClip(clip, 60);
         var evaluated = isAmount ? atEnd.Effects[0].Amount : atEnd.Effects[0].Radius;
         var initial = isAmount ? atStart.Effects[0].Amount : atStart.Effects[0].Radius;
         Assert.Equal(fixedValue, initial);
@@ -167,11 +167,11 @@ public sealed class EffectDefinitionsTests
         {
             Id = "audio1",
             Kind = ClipKind.Audio,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             SourcePath = "audio.mp3"
         };
-        var target = new Clip { StartSeconds = 0, DurationSeconds = 10 };
+        var target = new Clip { StartFrame = 0, DurationFrames = 300 };
         target.Effects.Add(new ClipEffect { Kind = EffectKind.ChromaticAberration, Amount = 4 });
         target.AudioBindings.Add(new AudioBinding
         {
@@ -187,10 +187,10 @@ public sealed class EffectDefinitionsTests
         project.Tracks.Add(new Track { Clips = { audio, target } });
 
         // 帯域エネルギー 1.0（最大）なら、キーフレーム値 4 に (8 - 0) が加算されて 12 になる。
-        var evaluated = TimelineEvaluator.EvaluateClip(target, 1, 1.0, project, new FixedEnergyProvider(1.0));
+        var evaluated = TimelineEvaluator.EvaluateClip(target, 30, 1.0, project, new FixedEnergyProvider(1.0));
         Assert.Equal(12, evaluated.Effects[0].Amount);
         // 無音（エネルギー 0）ならキーフレーム値のまま。
-        var silent = TimelineEvaluator.EvaluateClip(target, 1, 1.0, project, new FixedEnergyProvider(0.0));
+        var silent = TimelineEvaluator.EvaluateClip(target, 30, 1.0, project, new FixedEnergyProvider(0.0));
         Assert.Equal(4, silent.Effects[0].Amount);
     }
 
@@ -248,7 +248,7 @@ public sealed class EffectDefinitionsTests
     public void ToneCurve_MidtonesKeyframeEvaluation()
     {
         Assert.Equal("Effect:ToneCurve.Midtones", ClipEffect.KeyframeParameterName(EffectKind.ToneCurve, "Midtones"));
-        var clip = new Clip { StartSeconds = 0, DurationSeconds = 10 };
+        var clip = new Clip { StartFrame = 0, DurationFrames = 300 };
         clip.Effects.Add(new ClipEffect { Kind = EffectKind.ToneCurve, Midtones = 0.1 });
         clip.KeyframeTracks.Add(new KeyframeTrack
         {
@@ -256,19 +256,19 @@ public sealed class EffectDefinitionsTests
             Keyframes =
             {
                 new Keyframe(0, 0.1),
-                new Keyframe(2, 0.6)
+                new Keyframe(60, 0.6)
             }
         });
 
         Assert.Equal(0.1, TimelineEvaluator.EvaluateClip(clip, 0).Effects[0].Midtones, 9);
-        Assert.Equal(0.6, TimelineEvaluator.EvaluateClip(clip, 2).Effects[0].Midtones, 9);
+        Assert.Equal(0.6, TimelineEvaluator.EvaluateClip(clip, 60).Effects[0].Midtones, 9);
     }
 
     /// <summary>中間調のキーフレーム値が範囲を超えていても評価時に丸める。元の固定値は変わらない。</summary>
     [Fact]
     public void ToneCurve_MidtonesKeyframe_IsClamped()
     {
-        var clip = new Clip { StartSeconds = 0, DurationSeconds = 10 };
+        var clip = new Clip { StartFrame = 0, DurationFrames = 300 };
         var effect = new ClipEffect { Kind = EffectKind.ToneCurve, Midtones = 0 };
         clip.Effects.Add(effect);
         clip.EnsureTrack("Effect:ToneCurve.Midtones").Keyframes.Add(new Keyframe(0, 5));

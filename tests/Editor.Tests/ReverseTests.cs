@@ -14,16 +14,18 @@ namespace Editor.Tests;
 /// <summary>逆再生（Clip.IsReversed）のテスト。</summary>
 public sealed class ReverseTests
 {
+    private const int Fps = 30;
+
     private static Clip MakeClip(
-        double startSeconds = 2, double durationSeconds = 4, double inPointSeconds = 10,
+        long startFrame = 60, long durationFrames = 120, long inPointFrames = 300,
         bool isReversed = false)
         => new()
         {
             Kind = ClipKind.Video,
             SourcePath = "dummy.mp4",
-            StartSeconds = startSeconds,
-            DurationSeconds = durationSeconds,
-            InPointSeconds = inPointSeconds,
+            StartFrame = startFrame,
+            DurationFrames = durationFrames,
+            InPointFrames = inPointFrames,
             IsReversed = isReversed
         };
 
@@ -33,9 +35,9 @@ public sealed class ReverseTests
     public void GetSourceTimeSeconds_Forward_MapsElapsedForward()
     {
         var clip = MakeClip();
-        Assert.Equal(10, clip.GetSourceTimeSeconds(2));
-        Assert.Equal(12, clip.GetSourceTimeSeconds(4));
-        Assert.Equal(14, clip.GetSourceTimeSeconds(6));
+        Assert.Equal(10, clip.GetSourceTimeSeconds(60, Fps));
+        Assert.Equal(12, clip.GetSourceTimeSeconds(120, Fps));
+        Assert.Equal(14, clip.GetSourceTimeSeconds(180, Fps));
     }
 
     [Fact]
@@ -43,9 +45,9 @@ public sealed class ReverseTests
     {
         var clip = MakeClip(isReversed: true);
         // クリップ先頭では素材の末尾、末尾では素材の先頭になる。
-        Assert.Equal(14, clip.GetSourceTimeSeconds(2));
-        Assert.Equal(12, clip.GetSourceTimeSeconds(4));
-        Assert.Equal(10, clip.GetSourceTimeSeconds(6));
+        Assert.Equal(14, clip.GetSourceTimeSeconds(60, Fps));
+        Assert.Equal(12, clip.GetSourceTimeSeconds(120, Fps));
+        Assert.Equal(10, clip.GetSourceTimeSeconds(180, Fps));
     }
 
     [Fact]
@@ -53,8 +55,8 @@ public sealed class ReverseTests
     {
         var clip = MakeClip(isReversed: true);
         // トランジション区間など範囲外の時刻でも範囲内の素材時刻を返す。
-        Assert.Equal(14, clip.GetSourceTimeSeconds(1));
-        Assert.Equal(10, clip.GetSourceTimeSeconds(7));
+        Assert.Equal(14, clip.GetSourceTimeSeconds(30, Fps));
+        Assert.Equal(10, clip.GetSourceTimeSeconds(210, Fps));
     }
 
     [Fact]
@@ -109,17 +111,17 @@ public sealed class ReverseTests
         var clip = MakeClip(isReversed: true);
         track.Clips.Add(clip);
 
-        var second = TimelineEditor.SplitClip(track, clip, 4);
+        var second = TimelineEditor.SplitClip(track, clip, 120);
         Assert.NotNull(second);
-        Assert.Equal(2, clip.DurationSeconds);
-        Assert.Equal(12, clip.InPointSeconds);
-        Assert.Equal(4, second!.StartSeconds);
-        Assert.Equal(2, second.DurationSeconds);
-        Assert.Equal(10, second.InPointSeconds);
+        Assert.Equal(60, clip.DurationFrames);
+        Assert.Equal(360, clip.InPointFrames);
+        Assert.Equal(120, second!.StartFrame);
+        Assert.Equal(60, second.DurationFrames);
+        Assert.Equal(300, second.InPointFrames);
         Assert.True(second.IsReversed);
         // 分割後も両クリップの再生がつながる（前半の末尾＝素材 12、後半の先頭＝素材 12）。
-        Assert.Equal(12, clip.GetSourceTimeSeconds(4));
-        Assert.Equal(12, second.GetSourceTimeSeconds(4));
+        Assert.Equal(12, clip.GetSourceTimeSeconds(120, Fps));
+        Assert.Equal(12, second.GetSourceTimeSeconds(120, Fps));
     }
 
     [Fact]
@@ -129,12 +131,12 @@ public sealed class ReverseTests
         var clip = MakeClip();
         track.Clips.Add(clip);
 
-        var second = TimelineEditor.SplitClip(track, clip, 4);
+        var second = TimelineEditor.SplitClip(track, clip, 120);
         Assert.NotNull(second);
-        Assert.Equal(10, clip.InPointSeconds);
-        Assert.Equal(2, clip.DurationSeconds);
-        Assert.Equal(12, second!.InPointSeconds);
-        Assert.Equal(2, second.DurationSeconds);
+        Assert.Equal(300, clip.InPointFrames);
+        Assert.Equal(60, clip.DurationFrames);
+        Assert.Equal(360, second!.InPointFrames);
+        Assert.Equal(60, second.DurationFrames);
     }
 
     [Fact]
@@ -142,11 +144,11 @@ public sealed class ReverseTests
     {
         // 逆再生で先頭を 1 秒削ると、素材の末尾側が削れる（イン点は変わらない）。
         var clip = MakeClip(isReversed: true);
-        TimelineEditor.TrimClipStart(clip, 3);
-        Assert.Equal(3, clip.StartSeconds);
-        Assert.Equal(3, clip.DurationSeconds);
-        Assert.Equal(10, clip.InPointSeconds);
-        Assert.Equal(13, clip.GetSourceTimeSeconds(3));
+        TimelineEditor.TrimClipStart(clip, 90);
+        Assert.Equal(90, clip.StartFrame);
+        Assert.Equal(90, clip.DurationFrames);
+        Assert.Equal(300, clip.InPointFrames);
+        Assert.Equal(13, clip.GetSourceTimeSeconds(90, Fps));
     }
 
     [Fact]
@@ -154,20 +156,20 @@ public sealed class ReverseTests
     {
         // 逆再生で末尾を 1 秒削ると、素材の先頭側が削れる（イン点が後ろへずれる）。
         var clip = MakeClip(isReversed: true);
-        TimelineEditor.TrimClipEnd(clip, 5);
-        Assert.Equal(3, clip.DurationSeconds);
-        Assert.Equal(11, clip.InPointSeconds);
-        Assert.Equal(14, clip.GetSourceTimeSeconds(2));
-        Assert.Equal(11, clip.GetSourceTimeSeconds(5));
+        TimelineEditor.TrimClipEnd(clip, 150);
+        Assert.Equal(90, clip.DurationFrames);
+        Assert.Equal(330, clip.InPointFrames);
+        Assert.Equal(14, clip.GetSourceTimeSeconds(60, Fps));
+        Assert.Equal(11, clip.GetSourceTimeSeconds(150, Fps));
     }
 
     [Fact]
     public void TrimClipStart_Forward_Unchanged()
     {
         var clip = MakeClip();
-        TimelineEditor.TrimClipStart(clip, 3);
-        Assert.Equal(11, clip.InPointSeconds);
-        Assert.Equal(3, clip.DurationSeconds);
+        TimelineEditor.TrimClipStart(clip, 90);
+        Assert.Equal(330, clip.InPointFrames);
+        Assert.Equal(90, clip.DurationFrames);
     }
 
     // ---- 書き出し用フィルタ ----
@@ -227,9 +229,9 @@ public sealed class ReverseTests
         var track = project.AddTrack(TrackKind.Video, "V1");
         track.Clips.Add(MakeClip(isReversed: true));
 
-        using var frame1 = await renderer.RenderFrameAsync(project, 2, 64, 36);
-        using var frame2 = await renderer.RenderFrameAsync(project, 4, 64, 36);
-        using var frame3 = await renderer.RenderFrameAsync(project, 5.9, 64, 36);
+        using var frame1 = await renderer.RenderFrameAsync(project, 60, 64, 36);
+        using var frame2 = await renderer.RenderFrameAsync(project, 120, 64, 36);
+        using var frame3 = await renderer.RenderFrameAsync(project, 177, 64, 36);
 
         Assert.Equal(new[] { 14.0, 12.0, 10.1 }, source.RequestedTimes.Select(t => Math.Round(t, 3)));
         Assert.Equal(3, source.RequestedTimes.Count);
@@ -244,8 +246,8 @@ public sealed class ReverseTests
         var track = project.AddTrack(TrackKind.Video, "V1");
         track.Clips.Add(MakeClip());
 
-        using var frame1 = await renderer.RenderFrameAsync(project, 2, 64, 36);
-        using var frame2 = await renderer.RenderFrameAsync(project, 4, 64, 36);
+        using var frame1 = await renderer.RenderFrameAsync(project, 60, 64, 36);
+        using var frame2 = await renderer.RenderFrameAsync(project, 120, 64, 36);
 
         Assert.Equal(new[] { 10.0, 12.0 }, source.RequestedTimes);
     }
@@ -278,9 +280,9 @@ public sealed class ReverseTests
             Id = "audio1",
             Kind = ClipKind.Audio,
             SourcePath = "music.mp3",
-            StartSeconds = 2,
-            InPointSeconds = 10,
-            DurationSeconds = 4,
+            StartFrame = 60,
+            InPointFrames = 300,
+            DurationFrames = 120,
             IsReversed = true
         };
         var target = MakeClip();
@@ -295,9 +297,9 @@ public sealed class ReverseTests
         track.Clips.Add(target);
 
         var provider = new FixedEnergyProvider();
-        TimelineEvaluator.EvaluateProject(project, 3, provider);
+        TimelineEvaluator.EvaluateProject(project, 90, provider);
 
-        // タイムライン 3 秒のとき、逆再生の音源は素材 13 秒の位置を流している。
+        // タイムライン 3 秒（フレーム 90）のとき、逆再生の音源は素材 13 秒の位置を流している。
         Assert.Contains(("audio1", 13.0), provider.Calls);
     }
 

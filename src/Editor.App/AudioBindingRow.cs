@@ -19,11 +19,20 @@ namespace Editor.App;
 public sealed class AudioBindingRow : INotifyPropertyChanged
 {
     private readonly MainViewModel _owner;
+    private readonly Func<IReadOnlyList<KeyframeParameterOption>>? _parameterOptionsSource;
 
-    public AudioBindingRow(MainViewModel owner, AudioBinding binding)
+    /// <summary>
+    /// バインド1行を作る。parameterOptionsSource はパラメータ選択肢の供給元
+    /// （トラックエフェクト用バインドではトラック側の選択肢を渡す）。
+    /// 省略時はクリップ側の共有一覧（MainViewModel.AudioBindingParameterOptions）。
+    /// </summary>
+    public AudioBindingRow(
+        MainViewModel owner, AudioBinding binding,
+        Func<IReadOnlyList<KeyframeParameterOption>>? parameterOptionsSource = null)
     {
         _owner = owner;
         Binding = binding;
+        _parameterOptionsSource = parameterOptionsSource;
     }
 
     public AudioBinding Binding { get; }
@@ -66,7 +75,7 @@ public sealed class AudioBindingRow : INotifyPropertyChanged
     {
         get
         {
-            var options = _owner.AudioBindingParameterOptions.ToList();
+            var options = (_parameterOptionsSource?.Invoke() ?? _owner.AudioBindingParameterOptions).ToList();
             if (options.All(o => o.Value != Binding.ParameterName))
             {
                 var display = MainViewModel.TryParseEffectParameter(Binding.ParameterName, out _, out _)

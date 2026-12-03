@@ -8,12 +8,22 @@
         PreviewKeyDown="MainWindow_PreviewKeyDown">
   <Window.Resources>
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    <!-- 再生／一時停止アイコン：再生中は一時停止（二本線）に切り替える -->
+    <Style x:Key="PlayPauseIconStyle" TargetType="Path" BasedOn="{StaticResource IconPathStyle}">
+      <Setter Property="Data" Value="{StaticResource IconPlay}" />
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+          <Setter Property="Data" Value="{StaticResource IconPause}" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
   </Window.Resources>
   <DockPanel>
     <Menu DockPanel.Dock="Top" Background="{StaticResource PanelBackground}" Foreground="{StaticResource AppForeground}">
       <MenuItem Header="ファイル">
         <MenuItem Header="素材を読み込む" Click="ImportMenu_Click" />
-        <MenuItem Header="プロジェクトを保存" Click="SaveMenu_Click" />
+        <MenuItem Header="選択中の素材をタイムラインに追加" Click="AddToTimelineButton_Click" />
+        <MenuItem Header="プロジェクトを保存 (Ctrl+S)" Click="SaveMenu_Click" />
         <MenuItem Header="名前を付けて保存" Click="SaveAsMenu_Click" />
         <MenuItem Header="プロジェクトを開く" Click="LoadMenu_Click" />
         <Separator />
@@ -27,6 +37,7 @@
         <MenuItem Header="自動保存の間隔" x:Name="AutosaveIntervalMenu" />
         <Separator />
         <MenuItem Header="MP4で書き出す" Click="ExportMenu_Click" />
+        <MenuItem Header="選択クリップを単独で書き出す…" Click="ExportSingleClipMenu_Click" IsEnabled="{Binding HasSelectedClip}" />
         <Separator />
         <MenuItem Header="書き出し範囲の開始を再生ヘッドに設定 (I)" Click="ExportInMenu_Click" />
         <MenuItem Header="書き出し範囲の終了を再生ヘッドに設定 (O)" Click="ExportOutMenu_Click" />
@@ -47,13 +58,88 @@
         <MenuItem Header="マーカーを追加 (M)" Click="AddMarkerMenu_Click" />
         <MenuItem Header="前のマーカーへ (Ctrl+M)" Click="PrevMarkerMenu_Click" />
         <MenuItem Header="次のマーカーへ (Shift+M)" Click="NextMarkerMenu_Click" />
+        <MenuItem Header="選択中のマーカーを削除" Click="DeleteSelectedMarkerMenu_Click" />
         <Separator />
         <MenuItem Header="歌詞を一括流し込み…" Click="ImportLyricsMenu_Click" />
+        <Separator />
+        <MenuItem Header="背景クリップ（単色）を追加" Click="AddSolidColorClipMenu_Click" />
+      </MenuItem>
+      <MenuItem Header="表示" SubmenuOpened="ViewMenu_SubmenuOpened">
+        <MenuItem Header="グリッド" x:Name="GridModeMenu">
+          <MenuItem Header="フレーム" Tag="Frame" IsCheckable="True" Click="GridModeMenuItem_Click" />
+          <MenuItem Header="秒" Tag="Second" IsCheckable="True" Click="GridModeMenuItem_Click" />
+          <MenuItem Header="拍" Tag="Beat" IsCheckable="True" Click="GridModeMenuItem_Click" />
+        </MenuItem>
+        <Separator />
+        <MenuItem Header="波形表示" IsCheckable="True" IsChecked="{Binding ShowWaveform, Mode=TwoWay}" />
+        <MenuItem Header="スペクトル表示" IsCheckable="True" IsChecked="{Binding ShowSpectrum, Mode=TwoWay}" />
+        <MenuItem Header="リサジュー表示" IsCheckable="True" IsChecked="{Binding ShowLissajous, Mode=TwoWay}" />
+        <MenuItem Header="スナップ" x:Name="SnapMenuItem" IsCheckable="True" Click="SnapMenuItem_Click" />
+        <Separator />
+        <MenuItem Header="プレビュー解像度" x:Name="PreviewResolutionMenu">
+          <MenuItem Header="フル" Tag="0" IsCheckable="True" Click="PreviewResolutionMenuItem_Click" />
+          <MenuItem Header="1/2" Tag="1" IsCheckable="True" Click="PreviewResolutionMenuItem_Click" />
+          <MenuItem Header="1/4" Tag="2" IsCheckable="True" Click="PreviewResolutionMenuItem_Click" />
+        </MenuItem>
+      </MenuItem>
+      <MenuItem Header="再生">
+        <MenuItem Header="再生／一時停止 (Space)" Command="{Binding PlayPauseCommand}" />
+        <Separator />
+        <MenuItem Header="先頭へ (Home)" Command="{Binding GoToStartCommand}" />
+        <MenuItem Header="コマ戻し (←)" Command="{Binding StepBackwardCommand}" />
+        <MenuItem Header="コマ送り (→)" Command="{Binding StepForwardCommand}" />
+        <MenuItem Header="末尾へ (End)" Command="{Binding GoToEndCommand}" />
+      </MenuItem>
+      <MenuItem Header="クリップ">
+        <MenuItem Header="テキスト追加" Command="{Binding AddTextClipCommand}" />
+        <MenuItem Header="可視化クリップを追加">
+          <MenuItem Header="スペクトル" Tag="{x:Static core:VisualizationKind.Spectrum}" Click="AddVisualizationMenuItem_Click" />
+          <MenuItem Header="波形" Tag="{x:Static core:VisualizationKind.Waveform}" Click="AddVisualizationMenuItem_Click" />
+          <MenuItem Header="リサジュー" Tag="{x:Static core:VisualizationKind.Lissajous}" Click="AddVisualizationMenuItem_Click" />
+          <MenuItem Header="スペクトログラム" Tag="{x:Static core:VisualizationKind.Spectrogram}" Click="AddVisualizationMenuItem_Click" />
+          <MenuItem Header="パーティクル" Tag="{x:Static core:VisualizationKind.Particles}" Click="AddVisualizationMenuItem_Click" />
+        </MenuItem>
+        <Separator />
+        <MenuItem Header="キーフレームを再生ヘッド位置に追加" Click="AddKeyframeButton_Click" IsEnabled="{Binding CanAddKeyframeAtPlayhead}" />
+        <MenuItem Header="エフェクトを追加" x:Name="AddEffectMenu" IsEnabled="{Binding HasVisualEffects}" />
+        <MenuItem Header="トラックエフェクトを追加" x:Name="AddTrackEffectMenu" IsEnabled="{Binding HasSelectedTrackForEffects}" />
+        <MenuItem Header="音連動バインドを追加" Click="AddAudioBindingButton_Click" IsEnabled="{Binding CanHaveAudioBindings}" />
+        <MenuItem Header="トラックキーフレームを再生ヘッド位置に追加" Click="AddTrackKeyframeButton_Click" IsEnabled="{Binding CanAddTrackKeyframeAtPlayhead}" />
+        <MenuItem Header="トラック音連動バインドを追加" Click="AddTrackAudioBindingButton_Click" IsEnabled="{Binding HasSelectedTrackForEffects}" />
+        <Separator />
+        <MenuItem Header="無音区間を検出" Click="DetectSilenceButton_Click" IsEnabled="{Binding CanDetectSilence}" />
+        <MenuItem Header="無音カットを適用" Click="ApplySilenceCutButton_Click" IsEnabled="{Binding HasPendingSilence}" />
+        <MenuItem Header="BPMを検出" Click="DetectBpmButton_Click" IsEnabled="{Binding CanDetectBpm}" />
+        <MenuItem Header="検出したBPMを適用" Click="ApplyDetectedBpmButton_Click" IsEnabled="{Binding HasPendingDetection}" />
+        <Separator />
+        <MenuItem Header="単独で書き出す…" Click="ExportSingleClipMenu_Click" IsEnabled="{Binding HasSelectedClip}" />
+      </MenuItem>
+      <MenuItem Header="トラック">
+        <MenuItem Header="映像トラックを追加" Click="AddVideoTrackMenu_Click" />
+        <MenuItem Header="音声トラックを追加" Click="AddAudioTrackMenu_Click" />
+        <MenuItem Header="テキストトラックを追加" Click="AddTextTrackMenu_Click" />
+        <Separator />
+        <MenuItem Header="選択クリップを移動" x:Name="MoveClipToTrackMenu" IsEnabled="{Binding HasSelectedClip}" SubmenuOpened="MoveClipToTrackMenu_SubmenuOpened" />
       </MenuItem>
     </Menu>
 
     <ToolBar DockPanel.Dock="Top" Background="{StaticResource PanelBackground}" Foreground="{StaticResource AppForeground}">
-      <Button Content="{Binding PlayPauseLabel}" Command="{Binding PlayPauseCommand}" Width="80" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" />
+      <Button Command="{Binding GoToStartCommand}" Style="{StaticResource IconButtonStyle}" ToolTip="先頭へ (Home)">
+        <Path Data="{StaticResource IconGoToStart}" Style="{StaticResource IconPathStyle}" />
+      </Button>
+      <Button Command="{Binding StepBackwardCommand}" Style="{StaticResource IconButtonStyle}" ToolTip="コマ戻し (←)">
+        <Path Data="{StaticResource IconStepBack}" Style="{StaticResource IconPathStyle}" />
+      </Button>
+      <Button Command="{Binding PlayPauseCommand}" Style="{StaticResource IconButtonStyle}" ToolTip="{Binding PlayPauseLabel}">
+        <Path Style="{StaticResource PlayPauseIconStyle}" />
+      </Button>
+      <Button Command="{Binding StepForwardCommand}" Style="{StaticResource IconButtonStyle}" ToolTip="コマ送り (→)">
+        <Path Data="{StaticResource IconStepForward}" Style="{StaticResource IconPathStyle}" />
+      </Button>
+      <Button Command="{Binding GoToEndCommand}" Style="{StaticResource IconButtonStyle}" ToolTip="末尾へ (End)">
+        <Path Data="{StaticResource IconGoToEnd}" Style="{StaticResource IconPathStyle}" />
+      </Button>
+      <TextBlock Text="{Binding PlayheadPositionText}" VerticalAlignment="Center" Margin="6,0" Foreground="{StaticResource AppForeground}" />
       <Button Content="分割" Command="{Binding SplitCommand}" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" />
       <Button Content="削除" Command="{Binding DeleteClipCommand}" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" />
       <Button Content="リップル削除" Command="{Binding RippleDeleteClipCommand}" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" />
@@ -64,8 +150,11 @@
         <ComboBoxItem Content="スペクトル" Tag="{x:Static core:VisualizationKind.Spectrum}" />
         <ComboBoxItem Content="波形" Tag="{x:Static core:VisualizationKind.Waveform}" />
         <ComboBoxItem Content="リサジュー" Tag="{x:Static core:VisualizationKind.Lissajous}" />
+        <ComboBoxItem Content="スペクトログラム" Tag="{x:Static core:VisualizationKind.Spectrogram}" />
+        <ComboBoxItem Content="パーティクル" Tag="{x:Static core:VisualizationKind.Particles}" />
       </ComboBox>
       <Button Content="可視化追加" Click="AddVisualizationClipButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" />
+      <Button Content="背景追加" Click="AddSolidColorClipButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" />
       <Border Width="1" Background="{StaticResource ControlBorder}" Margin="6,2" />
       <TextBlock Text="BPM" VerticalAlignment="Center" Margin="4,0" Foreground="{StaticResource AppForeground}" />
       <TextBox Text="{Binding Bpm, UpdateSourceTrigger=PropertyChanged}" Width="60" VerticalAlignment="Center" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
@@ -154,15 +243,33 @@
             <StackPanel DataContext="{Binding SelectedClip}">
               <TextBlock Text="名前" Foreground="{StaticResource AppForeground}" />
               <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
-              <TextBlock Text="開始（秒）" Foreground="{StaticResource AppForeground}" />
-              <TextBox Text="{Binding StartSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
-              <TextBlock Text="長さ（秒）" Foreground="{StaticResource AppForeground}" />
-              <TextBox Text="{Binding DurationSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+              <TextBlock Text="開始（フレーム）" Foreground="{StaticResource AppForeground}" />
+              <TextBox Text="{Binding StartFrame, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+              <TextBlock Text="長さ（フレーム）" Foreground="{StaticResource AppForeground}" />
+              <TextBox Text="{Binding DurationFrames, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
               <TextBlock Text="テキスト" Foreground="{StaticResource AppForeground}" />
               <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
                        AcceptsReturn="True" Height="60" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
               <TextBlock Text="フォントサイズ" Foreground="{StaticResource AppForeground}" />
               <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+              <TextBlock Text="文字色（#AARRGGBB）" Foreground="{StaticResource AppForeground}" />
+              <TextBox Text="{Binding FontColorHex, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+              <TextBlock Text="整列" Foreground="{StaticResource AppForeground}" />
+              <ComboBox SelectedValue="{Binding TextAlignment, Mode=TwoWay}" SelectedValuePath="Tag" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}">
+                <ComboBoxItem Content="左揃え" Tag="{x:Static core:TextAlignment.Left}" />
+                <ComboBoxItem Content="中央揃え" Tag="{x:Static core:TextAlignment.Center}" />
+                <ComboBoxItem Content="右揃え" Tag="{x:Static core:TextAlignment.Right}" />
+              </ComboBox>
+              <TextBlock Text="行間（フォントサイズ比）" Foreground="{StaticResource AppForeground}" />
+              <TextBox Text="{Binding TextLineHeight, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+              <TextBlock Text="縁取りの色（#AARRGGBB）" Foreground="{StaticResource AppForeground}" />
+              <TextBox Text="{Binding TextOutlineColorHex, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+              <TextBlock Text="縁取りの太さ（0でなし）" Foreground="{StaticResource AppForeground}" />
+              <TextBox Text="{Binding TextOutlineWidth, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+              <TextBlock Text="背景ボックスの色（#AARRGGBB）" Foreground="{StaticResource AppForeground}" />
+              <TextBox Text="{Binding TextBackgroundColorHex, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+              <TextBlock Text="背景ボックスの不透明度（0〜1、0でなし）" Foreground="{StaticResource AppForeground}" />
+              <TextBox Text="{Binding TextBackgroundOpacity, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
             </StackPanel>
 
             <TextBlock Text="テキストアニメーション" FontWeight="SemiBold" Margin="0,12,0,4" Foreground="{StaticResource AppForeground}" Visibility="{Binding IsTextClipSelected, Converter={StaticResource BoolToVis}}" />
@@ -281,8 +388,8 @@
                   <ColumnDefinition Width="40" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="長さ" VerticalAlignment="Center" Foreground="{StaticResource AppForeground}" />
-                <TextBox Grid.Column="1" Text="{Binding SelectedClipTransitionDurationSeconds, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
-                <TextBlock Grid.Column="2" Text="秒" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{StaticResource AppForeground}" />
+                <TextBox Grid.Column="1" Text="{Binding SelectedClipTransitionDurationFrames, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                <TextBlock Grid.Column="2" Text="フレーム" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{StaticResource AppForeground}" />
               </Grid>
               <TextBlock Text="{Binding TransitionHint}" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" />
             </StackPanel>
@@ -298,7 +405,7 @@
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="24" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="時刻" Foreground="{StaticResource MutedForeground}" FontSize="11" />
+                <TextBlock Grid.Column="0" Text="フレーム" Foreground="{StaticResource MutedForeground}" FontSize="11" />
                 <TextBlock Grid.Column="1" Text="値" Foreground="{StaticResource MutedForeground}" FontSize="11" />
                 <TextBlock Grid.Column="2" Text="補間" Foreground="{StaticResource MutedForeground}" FontSize="11" />
               </Grid>
@@ -325,7 +432,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="24" />
                       </Grid.ColumnDefinitions>
-                      <TextBox Grid.Column="0" Text="{Binding TimeSeconds, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                      <TextBox Grid.Column="0" Text="{Binding TimeFrames, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
                       <TextBox Grid.Column="1" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
                       <ComboBox Grid.Column="2" SelectedValue="{Binding Interpolation, Mode=TwoWay}" SelectedValuePath="Tag" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}">
                         <ComboBoxItem Content="保持" Tag="{x:Static core:Interpolation.Hold}" />
@@ -342,7 +449,6 @@
 
             <TextBlock Text="ブレンド・効果" FontWeight="SemiBold" Margin="0,12,0,4" Foreground="{StaticResource AppForeground}" />
             <TextBlock Text="音声クリップには映像エフェクトは適用されません。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,0,0,4" Visibility="{Binding IsAudioClipSelected, Converter={StaticResource BoolToVis}}" />
-            <TextBlock Text="可視化クリップには映像エフェクトは適用されません（色・形は下の「可視化」欄で調整します）。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,0,0,4" Visibility="{Binding IsVisualizationClipSelected, Converter={StaticResource BoolToVis}}" />
             <StackPanel IsEnabled="{Binding HasVisualEffects}">
               <TextBlock Text="ブレンドモード" Foreground="{StaticResource AppForeground}" />
               <ComboBox SelectedValue="{Binding SelectedClipBlendMode, Mode=TwoWay}" SelectedValuePath="Tag" Margin="0,0,0,6" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}">
@@ -430,6 +536,235 @@
               <TextBlock Text="{x:Static core:EffectDefinitions.HelpText}" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,4,0,0" />
             </StackPanel>
 
+            <TextBlock Text="トラックエフェクト" FontWeight="SemiBold" Margin="0,12,0,4" Foreground="{StaticResource AppForeground}" Visibility="{Binding HasSelectedTrackForEffects, Converter={StaticResource BoolToVis}}" />
+            <StackPanel Visibility="{Binding HasSelectedTrackForEffects, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="{Binding SelectedTrackEffectTargetName}" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,0,0,4" />
+              <TextBlock Text="トラック内の全クリップを合成した結果に一括で掛かります（クリップのエフェクトの後に適用）。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,0,0,4" />
+              <ListBox ItemsSource="{Binding TrackEffectRows}" MaxHeight="240"
+                       Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}">
+                <ListBox.ItemContainerStyle>
+                  <Style TargetType="ListBoxItem">
+                    <Setter Property="Focusable" Value="False" />
+                    <Setter Property="Template">
+                      <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                          <ContentPresenter />
+                        </ControlTemplate>
+                      </Setter.Value>
+                    </Setter>
+                  </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <Border BorderBrush="{StaticResource ControlBorder}" BorderThickness="1" CornerRadius="3" Padding="4" Margin="0,0,0,4">
+                      <StackPanel>
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="24" />
+                          </Grid.ColumnDefinitions>
+                          <ComboBox Grid.Column="0" ItemsSource="{x:Static core:EffectDefinitions.AllDefinitions}" DisplayMemberPath="DisplayName" SelectedValue="{Binding Kind, Mode=TwoWay}" SelectedValuePath="Kind" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                          <Button Grid.Column="1" Content="×" Padding="0" Click="DeleteTrackEffectButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                        </Grid>
+                        <Grid Margin="0,4,0,0">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{Binding AmountLabel}" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                          <TextBox Grid.Column="1" Text="{Binding Amount, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                          <TextBlock Grid.Column="2" Text="{Binding RadiusLabel}" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" Visibility="{Binding ShowRadius, Converter={StaticResource BoolToVis}}" />
+                          <TextBox Grid.Column="3" Text="{Binding Radius, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" Visibility="{Binding ShowRadius, Converter={StaticResource BoolToVis}}" />
+                        </Grid>
+                        <Grid Margin="0,4,0,0" Visibility="{Binding ShowMidtones, Converter={StaticResource BoolToVis}}">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{Binding MidtonesLabel}" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                          <TextBox Grid.Column="1" Text="{Binding Midtones, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                        </Grid>
+                        <ComboBox Margin="0,4,0,0" SelectedValue="{Binding KeyColorHex, Mode=TwoWay}" SelectedValuePath="Tag" Visibility="{Binding ShowKeyColor, Converter={StaticResource BoolToVis}}" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}">
+                          <ComboBoxItem Content="キー色：緑" Tag="#00FF00" />
+                          <ComboBoxItem Content="キー色：青" Tag="#0000FF" />
+                        </ComboBox>
+                        <StackPanel Margin="0,4,0,0" Visibility="{Binding ShowLutFile, Converter={StaticResource BoolToVis}}">
+                          <Grid>
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*" />
+                              <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{Binding LutFileName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{StaticResource AppForeground}" />
+                            <Button Grid.Column="1" Content="LUT選択…" Padding="6,1" Click="ChooseLutFileButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                          </Grid>
+                          <TextBlock Text="{Binding LutStatus}" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0" Foreground="{StaticResource MutedForeground}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <Grid Margin="0,6,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox Grid.Column="0" ItemsSource="{x:Static core:EffectDefinitions.AllDefinitions}" DisplayMemberPath="DisplayName" SelectedValue="{Binding NewTrackEffectKind, Mode=TwoWay}" SelectedValuePath="Kind" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                <Button Grid.Column="1" Content="追加" Click="AddTrackEffectButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+              </Grid>
+
+              <TextBlock Text="キーフレーム（トラック）" FontWeight="SemiBold" Margin="0,12,0,4" Foreground="{StaticResource AppForeground}" />
+              <TextBlock Text="位置はタイムラインのフレーム（絶対位置）です。クリップのキーフレームと違い、トラック全体に対して効きます。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,0,0,4" />
+              <ComboBox ItemsSource="{Binding TrackKeyframeParameterOptions}" DisplayMemberPath="Display" SelectedValuePath="Value" SelectedValue="{Binding TrackKeyframeParameter, Mode=TwoWay}" Margin="0,0,0,6" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}">
+              </ComboBox>
+              <Grid Margin="0,0,0,2">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="52" />
+                  <ColumnDefinition Width="52" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="24" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="フレーム" Foreground="{StaticResource MutedForeground}" FontSize="11" />
+                <TextBlock Grid.Column="1" Text="値" Foreground="{StaticResource MutedForeground}" FontSize="11" />
+                <TextBlock Grid.Column="2" Text="補間" Foreground="{StaticResource MutedForeground}" FontSize="11" />
+              </Grid>
+              <ListBox ItemsSource="{Binding TrackKeyframeRows}" MaxHeight="180"
+                       Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}">
+                <ListBox.ItemContainerStyle>
+                  <Style TargetType="ListBoxItem">
+                    <Setter Property="Focusable" Value="False" />
+                    <Setter Property="Template">
+                      <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                          <ContentPresenter />
+                        </ControlTemplate>
+                      </Setter.Value>
+                    </Setter>
+                  </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <Grid Margin="2">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="52" />
+                        <ColumnDefinition Width="52" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="24" />
+                      </Grid.ColumnDefinitions>
+                      <TextBox Grid.Column="0" Text="{Binding TimeFrames, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                      <TextBox Grid.Column="1" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                      <ComboBox Grid.Column="2" SelectedValue="{Binding Interpolation, Mode=TwoWay}" SelectedValuePath="Tag" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}">
+                        <ComboBoxItem Content="保持" Tag="{x:Static core:Interpolation.Hold}" />
+                        <ComboBoxItem Content="線形" Tag="{x:Static core:Interpolation.Linear}" />
+                        <ComboBoxItem Content="イージング" Tag="{x:Static core:Interpolation.EaseInOut}" />
+                      </ComboBox>
+                      <Button Grid.Column="3" Content="×" Padding="0" Click="DeleteTrackKeyframeButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <Button Content="再生ヘッド位置に追加" Click="AddTrackKeyframeButton_Click" IsEnabled="{Binding CanAddTrackKeyframeAtPlayhead}" Margin="0,6,0,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+
+              <TextBlock Text="音連動（トラック）" FontWeight="SemiBold" Margin="0,12,0,4" Foreground="{StaticResource AppForeground}" />
+              <TextBlock Text="バインド（音の帯域でトラックエフェクトを動かす）" Foreground="{StaticResource AppForeground}" />
+              <ListBox ItemsSource="{Binding TrackAudioBindingRows}" MaxHeight="320"
+                       Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}">
+                <ListBox.ItemContainerStyle>
+                  <Style TargetType="ListBoxItem">
+                    <Setter Property="Focusable" Value="False" />
+                    <Setter Property="Template">
+                      <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                          <ContentPresenter />
+                        </ControlTemplate>
+                      </Setter.Value>
+                    </Setter>
+                  </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <Border BorderBrush="{StaticResource ControlBorder}" BorderThickness="1" CornerRadius="3" Padding="4" Margin="0,0,0,4">
+                      <StackPanel>
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="24" />
+                          </Grid.ColumnDefinitions>
+                          <ComboBox Grid.Column="0" ItemsSource="{Binding ParameterOptions}" DisplayMemberPath="Display" SelectedValuePath="Value" SelectedValue="{Binding ParameterName, Mode=TwoWay}" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                          <Button Grid.Column="1" Content="×" Padding="0" Click="DeleteTrackAudioBindingButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                        </Grid>
+                        <ComboBox Margin="0,4,0,0" ItemsSource="{Binding DataContext.AudioSourceClips, RelativeSource={RelativeSource AncestorType=ListBox}}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding SourceClipId, Mode=TwoWay}" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                        <Grid Margin="0,4,0,0">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="帯域" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                          <TextBox Grid.Column="1" Text="{Binding LowHz, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                          <TextBlock Grid.Column="2" Text="〜" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                          <TextBox Grid.Column="3" Text="{Binding HighHz, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                          <TextBlock Grid.Column="4" Text="Hz" VerticalAlignment="Center" Foreground="{StaticResource AppForeground}" />
+                        </Grid>
+                        <Grid Margin="0,4,0,0">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="出力" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                          <TextBox Grid.Column="1" Text="{Binding MinValue, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                          <TextBlock Grid.Column="2" Text="〜" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                          <TextBox Grid.Column="3" Text="{Binding MaxValue, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                        </Grid>
+                        <Grid Margin="0,4,0,0">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="感度" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                          <TextBox Grid.Column="1" Text="{Binding Gain, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                          <TextBlock Grid.Column="2" Text="しきい値" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                          <TextBox Grid.Column="3" Text="{Binding Threshold, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                        </Grid>
+                        <Grid Margin="0,4,0,0">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                          </Grid.ColumnDefinitions>
+                          <ComboBox Grid.Column="0" SelectedValue="{Binding Combine, Mode=TwoWay}" SelectedValuePath="Tag" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}">
+                            <ComboBoxItem Content="加算" Tag="{x:Static core:AudioBindCombine.Add}" />
+                            <ComboBoxItem Content="乗算" Tag="{x:Static core:AudioBindCombine.Multiply}" />
+                            <ComboBoxItem Content="上書き" Tag="{x:Static core:AudioBindCombine.Override}" />
+                          </ComboBox>
+                          <CheckBox Grid.Column="1" Content="反転" IsChecked="{Binding Invert, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource AppForeground}" />
+                          <CheckBox Grid.Column="2" Content="有効" IsChecked="{Binding Enabled, Mode=TwoWay}" VerticalAlignment="Center" Foreground="{StaticResource AppForeground}" />
+                        </Grid>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <Grid Margin="0,6,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox Grid.Column="0" ItemsSource="{Binding TrackAudioBindingParameterOptions}" DisplayMemberPath="Display" SelectedValuePath="Value" SelectedValue="{Binding NewTrackAudioBindingParameter, Mode=TwoWay}" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                <Button Grid.Column="1" Content="追加" Click="AddTrackAudioBindingButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+              </Grid>
+              <TextBlock Text="{Binding TrackAudioBindingHint}" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,4,0,0" />
+              <TextBlock Text="加算：キーフレーム値に変化分を足す ／ 乗算：キーフレーム値に掛ける ／ 上書き：置き換える。感度は帯域エネルギーへの倍率、しきい値はそれ以下を無音扱いにする値。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,4,0,0" />
+            </StackPanel>
+
             <TextBlock Text="可視化" FontWeight="SemiBold" Margin="0,12,0,4" Foreground="{StaticResource AppForeground}" Visibility="{Binding IsVisualizationClipSelected, Converter={StaticResource BoolToVis}}" />
             <StackPanel Visibility="{Binding IsVisualizationClipSelected, Converter={StaticResource BoolToVis}}">
               <TextBlock Text="種類" Foreground="{StaticResource AppForeground}" />
@@ -437,6 +772,8 @@
                 <ComboBoxItem Content="スペクトル" Tag="{x:Static core:VisualizationKind.Spectrum}" />
                 <ComboBoxItem Content="波形（オシロスコープ）" Tag="{x:Static core:VisualizationKind.Waveform}" />
                 <ComboBoxItem Content="リサジュー" Tag="{x:Static core:VisualizationKind.Lissajous}" />
+                <ComboBoxItem Content="スペクトログラム" Tag="{x:Static core:VisualizationKind.Spectrogram}" />
+                <ComboBoxItem Content="パーティクル" Tag="{x:Static core:VisualizationKind.Particles}" />
               </ComboBox>
               <TextBlock Text="音源クリップ" Foreground="{StaticResource AppForeground}" />
               <ComboBox ItemsSource="{Binding AudioSourceClips}" DisplayMemberPath="Name" SelectedValuePath="Id" SelectedValue="{Binding SelectedVisualizationSourceClipId, Mode=TwoWay}" Margin="0,0,0,6" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
@@ -519,8 +856,109 @@
                   <TextBlock Grid.Column="2" Text="秒（0で残像なし）" VerticalAlignment="Center" Foreground="{StaticResource AppForeground}" />
                 </Grid>
               </StackPanel>
+              <StackPanel Visibility="{Binding ShowSpectrogramSettings, Converter={StaticResource BoolToVis}}">
+                <Grid Margin="0,0,0,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="帯域" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="1" Text="{Binding SelectedVisualizationLowHz, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                  <TextBlock Grid.Column="2" Text="〜" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="3" Text="{Binding SelectedVisualizationHighHz, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                  <TextBlock Grid.Column="4" Text="Hz" VerticalAlignment="Center" Foreground="{StaticResource AppForeground}" />
+                </Grid>
+                <Grid Margin="0,0,0,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="行数" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="1" Text="{Binding SelectedVisualizationBandCount, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                  <TextBlock Grid.Column="2" Text="ゲイン" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="3" Text="{Binding SelectedVisualizationGain, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                </Grid>
+                <Grid Margin="0,0,0,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="表示区間" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="1" Text="{Binding SelectedVisualizationSpectrogramSeconds, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                  <TextBlock Grid.Column="2" Text="秒（右端＝現在）" VerticalAlignment="Center" Foreground="{StaticResource AppForeground}" />
+                </Grid>
+                <CheckBox Content="対数スケール（オフで線形）" IsChecked="{Binding SelectedVisualizationLogarithmic, Mode=TwoWay}" Foreground="{StaticResource AppForeground}" />
+              </StackPanel>
+              <StackPanel Visibility="{Binding ShowParticlesSettings, Converter={StaticResource BoolToVis}}">
+                <Grid Margin="0,0,0,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="シード" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="1" Text="{Binding SelectedVisualizationParticleSeed, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                  <TextBlock Grid.Column="2" Text="ゲイン" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="3" Text="{Binding SelectedVisualizationGain, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                </Grid>
+                <Grid Margin="0,0,0,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="発生量/秒" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="1" Text="{Binding SelectedVisualizationParticleRate, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                  <TextBlock Grid.Column="2" Text="寿命（秒）" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="3" Text="{Binding SelectedVisualizationParticleLifetimeSeconds, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                </Grid>
+                <Grid Margin="0,0,0,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="初速" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="1" Text="{Binding SelectedVisualizationParticleSpeed, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                  <TextBlock Grid.Column="2" Text="重力" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="3" Text="{Binding SelectedVisualizationParticleGravity, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                </Grid>
+                <Grid Margin="0,0,0,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="大きさ" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="{StaticResource AppForeground}" />
+                  <TextBox Grid.Column="1" Text="{Binding SelectedVisualizationParticleSize, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                  <TextBlock Grid.Column="2" Text="px（直径）" VerticalAlignment="Center" Foreground="{StaticResource AppForeground}" />
+                </Grid>
+                <TextBlock Text="画面下端から噴き上がります。模様はシードで決定的に決まるため、同じフレームは常に同じ絵になります。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" />
+              </StackPanel>
               <TextBlock Text="{Binding VisualizationHint}" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,4,0,0" />
               <TextBlock Text="位置・大きさはキーフレーム欄（位置 X/Y・拡大率）で動かせます。ゲイン・線の太さ・表示区間・残像もキーフレームで動かせます。音連動バインドも使えます。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,4,0,0" />
+            </StackPanel>
+
+            <TextBlock Text="背景（単色）" FontWeight="SemiBold" Margin="0,12,0,4" Foreground="{StaticResource AppForeground}" Visibility="{Binding IsSolidColorClipSelected, Converter={StaticResource BoolToVis}}" />
+            <StackPanel Visibility="{Binding IsSolidColorClipSelected, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="色（#AARRGGBB）" Foreground="{StaticResource AppForeground}" />
+              <TextBox Text="{Binding SelectedClipFillColorHex, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6" GotFocus="EditableField_GotFocus" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+              <ComboBox SelectedValue="{Binding SelectedClipFillColorHex, Mode=TwoWay}" SelectedValuePath="Tag" Margin="0,0,0,6" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}">
+                <ComboBoxItem Content="黒" Tag="#FF000000" />
+                <ComboBoxItem Content="白" Tag="#FFFFFFFF" />
+                <ComboBoxItem Content="ダークグレー" Tag="#FF17181A" />
+                <ComboBoxItem Content="マゼンタ" Tag="#FFFF2E7E" />
+              </ComboBox>
+              <TextBlock Text="全面をこの色で塗ります。大きさはプロジェクト解像度に追従し、位置・拡大率・不透明度・ブレンド・エフェクトは通常クリップと同じく効きます。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,4,0,0" />
             </StackPanel>
 
             <TextBlock Text="音連動" FontWeight="SemiBold" Margin="0,12,0,4" Foreground="{StaticResource AppForeground}" />
@@ -734,10 +1172,10 @@
                   <ColumnDefinition Width="52" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="フェードイン" VerticalAlignment="Center" Foreground="{StaticResource AppForeground}" />
-                <Slider Grid.Column="1" Minimum="0" Maximum="10" VerticalAlignment="Center"
-                        Value="{Binding SelectedClipAudioFadeInSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                <Slider Grid.Column="1" Minimum="0" Maximum="300" VerticalAlignment="Center"
+                        Value="{Binding SelectedClipAudioFadeInFrames, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                         GotFocus="EditableField_GotFocus" />
-                <TextBox Grid.Column="2" Text="{Binding SelectedClipAudioFadeInSeconds}" VerticalAlignment="Center" Margin="4,0,0,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" GotFocus="EditableField_GotFocus" />
+                <TextBox Grid.Column="2" Text="{Binding SelectedClipAudioFadeInFrames}" VerticalAlignment="Center" Margin="4,0,0,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" GotFocus="EditableField_GotFocus" />
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions>
@@ -746,12 +1184,12 @@
                   <ColumnDefinition Width="52" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="フェードアウト" VerticalAlignment="Center" Foreground="{StaticResource AppForeground}" />
-                <Slider Grid.Column="1" Minimum="0" Maximum="10" VerticalAlignment="Center"
-                        Value="{Binding SelectedClipAudioFadeOutSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                <Slider Grid.Column="1" Minimum="0" Maximum="300" VerticalAlignment="Center"
+                        Value="{Binding SelectedClipAudioFadeOutFrames, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                         GotFocus="EditableField_GotFocus" />
-                <TextBox Grid.Column="2" Text="{Binding SelectedClipAudioFadeOutSeconds}" VerticalAlignment="Center" Margin="4,0,0,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" GotFocus="EditableField_GotFocus" />
+                <TextBox Grid.Column="2" Text="{Binding SelectedClipAudioFadeOutFrames}" VerticalAlignment="Center" Margin="4,0,0,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" GotFocus="EditableField_GotFocus" />
               </Grid>
-              <TextBlock Text="長さはタイムライン上の秒数です（0で無し、最大60秒。スライダーは10秒まで、数値入力でそれ以上も指定できます）。速度変更しても聞こえる長さは変わらず、逆再生でもクリップの先頭がフェードインになります。プレビューと書き出しで同じ包絡が使われます。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,4,0,0" />
+              <TextBlock Text="長さはタイムライン上のフレーム数です（0で無し、最大60秒分。スライダーは300フレームまで、数値入力でそれ以上も指定できます）。速度変更しても聞こえる長さは変わらず、逆再生でもクリップの先頭がフェードインになります。プレビューと書き出しで同じ包絡が使われます。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,4,0,0" />
             </StackPanel>
 
             <TextBlock Text="ダッキング" FontWeight="SemiBold" Margin="0,12,0,4" Foreground="{StaticResource AppForeground}" />
@@ -822,7 +1260,7 @@
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="24" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="時刻" Foreground="{StaticResource MutedForeground}" FontSize="11" />
+                <TextBlock Grid.Column="0" Text="フレーム" Foreground="{StaticResource MutedForeground}" FontSize="11" />
                 <TextBlock Grid.Column="1" Text="名前" Foreground="{StaticResource MutedForeground}" FontSize="11" />
               </Grid>
               <ListBox ItemsSource="{Binding MarkerRows}" SelectedItem="{Binding SelectedMarker, Mode=TwoWay}" MaxHeight="180"
@@ -835,7 +1273,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="24" />
                       </Grid.ColumnDefinitions>
-                      <TextBox Grid.Column="0" Text="{Binding TimeSeconds, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                      <TextBox Grid.Column="0" Text="{Binding Frame, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
                       <TextBox Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" GotFocus="EditableField_GotFocus" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
                       <Button Grid.Column="2" Content="×" Padding="0" Click="DeleteMarkerButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
                     </Grid>
@@ -849,8 +1287,12 @@
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Button Grid.Column="0" Content="再生ヘッド位置に追加 (M)" Click="AddMarkerButton_Click" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
-                <Button Grid.Column="1" Content="◀ 前" Click="PrevMarkerButton_Click" Margin="0,0,4,0" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
-                <Button Grid.Column="2" Content="次 ▶" Click="NextMarkerButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
+                <Button Grid.Column="1" Click="PrevMarkerButton_Click" Margin="0,0,4,0" Style="{StaticResource IconButtonStyle}" ToolTip="前のマーカー (Ctrl+M)">
+                  <Path Data="{StaticResource IconPrev}" Style="{StaticResource IconPathStyle}" />
+                </Button>
+                <Button Grid.Column="2" Click="NextMarkerButton_Click" Style="{StaticResource IconButtonStyle}" ToolTip="次のマーカー (Shift+M)">
+                  <Path Data="{StaticResource IconNext}" Style="{StaticResource IconPathStyle}" />
+                </Button>
               </Grid>
               <TextBlock Text="曲の区切り（サビ・ドロップなど）に名前付きの印を付けます。ルーラー上のマーカーはドラッグで移動できます。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,4,0,0" />
             </StackPanel>

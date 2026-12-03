@@ -57,8 +57,8 @@ public sealed class TestAuditVisualizationTests
         => new()
         {
             Kind = ClipKind.Visualization,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             Visualization = new VisualizationSettings { Gain = 2.0, SourceClipId = "src1" }
         };
 
@@ -66,7 +66,7 @@ public sealed class TestAuditVisualizationTests
     public void Evaluate_VisualizationClip_WithoutKeyframes_KeepsFixedValues()
     {
         var clip = MakeVizClip();
-        var state = TimelineEvaluator.EvaluateClip(clip, 5.0);
+        var state = TimelineEvaluator.EvaluateClip(clip, 150);
         Assert.NotNull(state.Visualization);
         Assert.Equal(2.0, state.Visualization!.Gain);
     }
@@ -81,7 +81,7 @@ public sealed class TestAuditVisualizationTests
             Keyframes = new List<Keyframe> { new(0, 10), new(10, 10) }
         });
 
-        var state = TimelineEvaluator.EvaluateClip(clip, 5.0);
+        var state = TimelineEvaluator.EvaluateClip(clip, 150);
 
         // キーフレーム値 10 は Gain の上限 4 に丸められ、元の設定は変わらない。
         Assert.Equal(4.0, state.Visualization!.Gain);
@@ -91,8 +91,8 @@ public sealed class TestAuditVisualizationTests
     [Fact]
     public void Evaluate_NonVisualizationClip_HasNullVisualization()
     {
-        var clip = new Clip { Kind = ClipKind.Video, StartSeconds = 0, DurationSeconds = 10 };
-        Assert.Null(TimelineEvaluator.EvaluateClip(clip, 5.0).Visualization);
+        var clip = new Clip { Kind = ClipKind.Video, StartFrame = 0, DurationFrames = 300 };
+        Assert.Null(TimelineEvaluator.EvaluateClip(clip, 150).Visualization);
     }
 
     [Fact]
@@ -151,14 +151,14 @@ public sealed class TestAuditVisualizationTests
             Id = "src1",
             Kind = ClipKind.Audio,
             SourcePath = "music.wav",
-            StartSeconds = 0,
-            DurationSeconds = 10
+            StartFrame = 0,
+            DurationFrames = 300
         };
         var viz = new Clip
         {
             Kind = ClipKind.Visualization,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             Visualization = new VisualizationSettings
             {
                 Kind = kind,
@@ -185,7 +185,7 @@ public sealed class TestAuditVisualizationTests
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
 
-        VisualizationRenderer.DrawClip(canvas, viz, StateFor(viz), project, 5.0, 200, 200,
+        VisualizationRenderer.DrawClip(canvas, viz, StateFor(viz), project, 150, 200, 200,
             new FakeVisualizationProvider());
         canvas.Flush();
 
@@ -200,7 +200,7 @@ public sealed class TestAuditVisualizationTests
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
 
-        VisualizationRenderer.DrawClip(canvas, viz, StateFor(viz), project, 5.0, 200, 200, null);
+        VisualizationRenderer.DrawClip(canvas, viz, StateFor(viz), project, 150, 200, 200, null);
         canvas.Flush();
 
         Assert.Equal(0, CountDrawnPixels(bitmap));
@@ -214,7 +214,7 @@ public sealed class TestAuditVisualizationTests
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
 
-        VisualizationRenderer.DrawClip(canvas, viz, StateFor(viz), project, 5.0, 200, 200,
+        VisualizationRenderer.DrawClip(canvas, viz, StateFor(viz), project, 150, 200, 200,
             new FakeVisualizationProvider { Analyzed = false });
         canvas.Flush();
 
@@ -229,8 +229,8 @@ public sealed class TestAuditVisualizationTests
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
 
-        // 音源クリップは 0〜10 秒。20 秒時点では鳴っていないので描かない。
-        VisualizationRenderer.DrawClip(canvas, viz, StateFor(viz), project, 20.0, 200, 200,
+        // 音源クリップは 0〜300 フレーム（0〜10 秒）。600 フレーム（20 秒）時点では鳴っていないので描かない。
+        VisualizationRenderer.DrawClip(canvas, viz, StateFor(viz), project, 600, 200, 200,
             new FakeVisualizationProvider());
         canvas.Flush();
 

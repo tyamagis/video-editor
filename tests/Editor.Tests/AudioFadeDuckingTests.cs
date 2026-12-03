@@ -19,23 +19,25 @@ namespace Editor.Tests;
 /// <summary>音声フェード／ダッキングのテスト。</summary>
 public sealed class AudioFadeDuckingTests
 {
+    private const int Fps = 30;
+
     private static Clip MakeClip(
-        double start = 10, double duration = 4, double inPoint = 0,
+        long startFrame = 300, long durationFrames = 120, long inPointFrames = 0,
         bool reversed = false, double speed = 1.0)
         => new()
         {
             Kind = ClipKind.Audio,
             SourcePath = "dummy.wav",
-            StartSeconds = start,
-            DurationSeconds = duration,
-            InPointSeconds = inPoint,
+            StartFrame = startFrame,
+            DurationFrames = durationFrames,
+            InPointFrames = inPointFrames,
             IsReversed = reversed,
             Speed = speed
         };
 
-    private static Clip MakeTarget(double start = 10, double duration = 4)
+    private static Clip MakeTarget(long startFrame = 300, long durationFrames = 120)
     {
-        var clip = MakeClip(start, duration);
+        var clip = MakeClip(startFrame, durationFrames);
         clip.DuckingRole = DuckingRole.Target;
         return clip;
     }
@@ -96,11 +98,12 @@ public sealed class AudioFadeDuckingTests
     [Fact]
     public void Clip_FadeSetters_Clamp()
     {
+        // フレームセッターは負値だけを 0 に丸める（60秒の上限は包絡側の境界で適用される）。
         var clip = new Clip();
-        clip.AudioFadeInSeconds = 999;
-        clip.AudioFadeOutSeconds = -3;
-        Assert.Equal(60.0, clip.AudioFadeInSeconds);
-        Assert.Equal(0.0, clip.AudioFadeOutSeconds);
+        clip.AudioFadeInFrames = 45;
+        clip.AudioFadeOutFrames = -90;
+        Assert.Equal(45, clip.AudioFadeInFrames);
+        Assert.Equal(0, clip.AudioFadeOutFrames);
     }
 
     [Fact]
@@ -109,14 +112,14 @@ public sealed class AudioFadeDuckingTests
         // 逆再生＋2倍速でも、フェードインはクリップ先頭（タイムライン）から
         // 1秒で上がりきる。素材の向き・速度には引きずられない。
         var clip = MakeClip(reversed: true, speed: 2.0);
-        clip.AudioFadeInSeconds = 1.0;
+        clip.AudioFadeInFrames = 30; // 1秒（30fps）
         var none = Array.Empty<AudioSegment>();
-        Assert.Equal(0.0, AudioGainEnvelope.CombinedGainAt(clip, 10.0, none), 6);
-        Assert.Equal(0.5, AudioGainEnvelope.CombinedGainAt(clip, 10.5, none), 6);
-        Assert.Equal(1.0, AudioGainEnvelope.CombinedGainAt(clip, 11.0, none), 6);
+        Assert.Equal(0.0, AudioGainEnvelope.CombinedGainAt(clip, 300, none, Fps), 6);
+        Assert.Equal(0.5, AudioGainEnvelope.CombinedGainAt(clip, 315, none, Fps), 6);
+        Assert.Equal(1.0, AudioGainEnvelope.CombinedGainAt(clip, 330, none, Fps), 6);
         // クリップ範囲外は 0。
-        Assert.Equal(0.0, AudioGainEnvelope.CombinedGainAt(clip, 9.0, none));
-        Assert.Equal(0.0, AudioGainEnvelope.CombinedGainAt(clip, 15.0, none));
+        Assert.Equal(0.0, AudioGainEnvelope.CombinedGainAt(clip, 270, none, Fps));
+        Assert.Equal(0.0, AudioGainEnvelope.CombinedGainAt(clip, 450, none, Fps));
     }
 
     // ---- ダッキング包絡 ----
@@ -199,18 +202,18 @@ public sealed class AudioFadeDuckingTests
     public void CombinedGain_FadeTimesDuck_Multiplies()
     {
         var clip = MakeTarget();
-        clip.AudioFadeInSeconds = 2.0; // ローカル1秒（t=11）で 0.5
+        clip.AudioFadeInFrames = 60; // 2秒。ローカル1秒（t=11、フレーム330）で 0.5
         // t=11 はトリガー開始直後（アタック前）なのでダッキングはまだ 1。
-        Assert.Equal(0.5, AudioGainEnvelope.CombinedGainAt(clip, 11.0, OneTrigger), 4);
+        Assert.Equal(0.5, AudioGainEnvelope.CombinedGainAt(clip, 330, OneTrigger, Fps), 4);
         // t=12 はフェード完了（1.0）× ダッキング保持（0.2512）。
-        Assert.Equal(0.2512, AudioGainEnvelope.CombinedGainAt(clip, 12.0, OneTrigger), 4);
+        Assert.Equal(0.2512, AudioGainEnvelope.CombinedGainAt(clip, 360, OneTrigger, Fps), 4);
     }
 
     [Fact]
     public void CombinedGain_NonTargetClip_IgnoresDucking()
     {
         var clip = MakeClip(); // 役割なし
-        Assert.Equal(1.0, AudioGainEnvelope.CombinedGainAt(clip, 12.0, OneTrigger));
+        Assert.Equal(1.0, AudioGainEnvelope.CombinedGainAt(clip, 360, OneTrigger, Fps));
     }
 
     [Fact]
@@ -221,16 +224,16 @@ public sealed class AudioFadeDuckingTests
         // （両ランプが重なる区間では積が2次になるため線形近似になるが、
         // プレビューと書き出しは同じブレークポイント列を読むため両者は一致する。）
         var clip = MakeTarget();
-        clip.AudioFadeInSeconds = 0.5;
-        clip.AudioFadeOutSeconds = 0.5;
+        clip.AudioFadeInFrames = 15; // 0.5秒
+        clip.AudioFadeOutFrames = 15;
         var triggers = new List<AudioSegment> { new(11, 12.5) };
-        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, triggers);
+        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, triggers, Fps);
 
         Assert.Equal(0.0, breakpoints[0].TimeSeconds);
-        Assert.Equal(clip.DurationSeconds, breakpoints[^1].TimeSeconds);
-        for (var local = 0.0; local <= clip.DurationSeconds; local += 0.05)
+        Assert.Equal(clip.DurationFrames / (double)Fps, breakpoints[^1].TimeSeconds);
+        for (var local = 0.0; local <= clip.DurationFrames / (double)Fps; local += 0.05)
         {
-            var expected = AudioGainEnvelope.CombinedGainAt(clip, clip.StartSeconds + local, triggers);
+            var expected = AudioGainEnvelope.CombinedGainAt(clip, clip.StartFrame + local * Fps, triggers, Fps);
             var actual = AudioGainEnvelope.EvaluateBreakpoints(breakpoints, local);
             Assert.Equal(expected, actual, 6);
         }
@@ -240,14 +243,14 @@ public sealed class AudioFadeDuckingTests
     public void HasEnvelope_Cases()
     {
         var none = Array.Empty<AudioSegment>();
-        Assert.False(AudioGainEnvelope.HasEnvelope(MakeClip(), none));
+        Assert.False(AudioGainEnvelope.HasEnvelope(MakeClip(), none, Fps));
         var faded = MakeClip();
-        faded.AudioFadeOutSeconds = 0.5;
-        Assert.True(AudioGainEnvelope.HasEnvelope(faded, none));
-        Assert.False(AudioGainEnvelope.HasEnvelope(MakeTarget(), none)); // トリガー無し
-        Assert.True(AudioGainEnvelope.HasEnvelope(MakeTarget(), OneTrigger));
+        faded.AudioFadeOutFrames = 15; // 0.5秒
+        Assert.True(AudioGainEnvelope.HasEnvelope(faded, none, Fps));
+        Assert.False(AudioGainEnvelope.HasEnvelope(MakeTarget(), none, Fps)); // トリガー無し
+        Assert.True(AudioGainEnvelope.HasEnvelope(MakeTarget(), OneTrigger, Fps));
         var far = new List<AudioSegment> { new(100, 101) }; // 対象と重ならない
-        Assert.False(AudioGainEnvelope.HasEnvelope(MakeTarget(), far));
+        Assert.False(AudioGainEnvelope.HasEnvelope(MakeTarget(), far, Fps));
     }
 
     [Fact]
@@ -277,9 +280,9 @@ public sealed class AudioFadeDuckingTests
     {
         // 素材相対 [1,2]、イン点10・速度2：素材 [11,12] → タイムラインは
         // 開始2 + (11-10)/2 = 2.5 〜 3.0。
-        var trigger = MakeClip(start: 2, duration: 4, inPoint: 10, speed: 2.0);
+        var trigger = MakeClip(startFrame: 60, durationFrames: 120, inPointFrames: 300, speed: 2.0);
         var mapped = AudioGainEnvelope.MapTriggerSegmentsToTimeline(
-            trigger, new[] { new AudioSegment(1, 2) });
+            trigger, new[] { new AudioSegment(1, 2) }, Fps);
         Assert.Equal(new[] { new AudioSegment(2.5, 3.0) }, mapped);
     }
 
@@ -288,9 +291,9 @@ public sealed class AudioFadeDuckingTests
     {
         // 逆再生：素材相対 [0,1]（素材 [10,11]）はタイムラインの末尾側
         // [5,6]（開始2・長さ4）へ写る。
-        var trigger = MakeClip(start: 2, duration: 4, inPoint: 10, reversed: true);
+        var trigger = MakeClip(startFrame: 60, durationFrames: 120, inPointFrames: 300, reversed: true);
         var mapped = AudioGainEnvelope.MapTriggerSegmentsToTimeline(
-            trigger, new[] { new AudioSegment(0, 1) });
+            trigger, new[] { new AudioSegment(0, 1) }, Fps);
         Assert.Single(mapped);
         Assert.Equal(5.0, mapped[0].StartSeconds, 6);
         Assert.Equal(6.0, mapped[0].EndSeconds, 6);
@@ -301,10 +304,10 @@ public sealed class AudioFadeDuckingTests
     {
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Audio, "A1");
-        var target = MakeTarget(start: 0, duration: 10);
-        var triggerA = MakeClip(start: 0, duration: 10);
+        var target = MakeTarget(startFrame: 0, durationFrames: 300);
+        var triggerA = MakeClip(startFrame: 0, durationFrames: 300);
         triggerA.DuckingRole = DuckingRole.Trigger;
-        var plain = MakeClip(start: 0, duration: 10);
+        var plain = MakeClip(startFrame: 0, durationFrames: 300);
         track.Clips.Add(target);
         track.Clips.Add(triggerA);
         track.Clips.Add(plain);
@@ -312,7 +315,7 @@ public sealed class AudioFadeDuckingTests
         var intervals = AudioGainEnvelope.CollectTriggerIntervals(project, target,
             clip => clip.Id == triggerA.Id
                 ? new[] { new AudioSegment(2, 3) }
-                : new[] { new AudioSegment(5, 6) });
+                : new[] { new AudioSegment(5, 6) }, Fps);
 
         // トリガーAの区間だけ（対象自身・役割なしは数えない）。
         Assert.Equal(new[] { new AudioSegment(2, 3) }, intervals);
@@ -419,9 +422,9 @@ public sealed class AudioFadeDuckingTests
     public void EnvelopeSampleProvider_AppliesFadeOverTime()
     {
         // サンプルレート100Hz、フェードイン1秒：フレーム0で0、50で0.5、100以降1。
-        var clip = MakeClip(start: 0, duration: 4);
-        clip.AudioFadeInSeconds = 1.0;
-        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>());
+        var clip = MakeClip(startFrame: 0, durationFrames: 120);
+        clip.AudioFadeInFrames = 30; // 1秒
+        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>(), Fps);
         var provider = new EnvelopeSampleProvider(
             new ConstantSampleProvider(1.0f), breakpoints, startLocalSeconds: 0, gain: 2.0);
         var buffer = new float[200];
@@ -438,9 +441,9 @@ public sealed class AudioFadeDuckingTests
     {
         // 2倍速でも包絡は出力フレーム位置（タイムライン時刻）で効く：
         // 出力50フレーム目（0.5秒）でフェードイン1秒の半分。
-        var clip = MakeClip(start: 0, duration: 4, speed: 2.0);
-        clip.AudioFadeInSeconds = 1.0;
-        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>());
+        var clip = MakeClip(startFrame: 0, durationFrames: 120, speed: 2.0);
+        clip.AudioFadeInFrames = 30; // 1秒
+        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>(), Fps);
         var provider = new TempoSampleProvider(
             new ConstantSampleProvider(1.0f), speed: 2.0, gain: 1.0,
             envelope: breakpoints, envelopeStartLocalSeconds: 0);
@@ -457,9 +460,9 @@ public sealed class AudioFadeDuckingTests
     {
         // 逆再生でもフェードインは「聞こえる先頭」から効く。素材末尾の
         // サンプルが最初に出るが、ゲインは出力位置0で0になる。
-        var clip = MakeClip(start: 0, duration: 4, reversed: true);
-        clip.AudioFadeInSeconds = 1.0;
-        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>());
+        var clip = MakeClip(startFrame: 0, durationFrames: 120, reversed: true);
+        clip.AudioFadeInFrames = 30; // 1秒
+        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>(), Fps);
         var format = WaveFormat.CreateIeeeFloatWaveFormat(100, 1);
         var samples = new float[400];
         Array.Fill(samples, 1.0f);
@@ -487,9 +490,9 @@ public sealed class AudioFadeDuckingTests
     [Fact]
     public void EnvelopeVolumeFilter_FadeIn_BuildsLinearExpression()
     {
-        var clip = MakeClip(start: 0, duration: 4);
-        clip.AudioFadeInSeconds = 1.0;
-        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>());
+        var clip = MakeClip(startFrame: 0, durationFrames: 120);
+        clip.AudioFadeInFrames = 30; // 1秒
+        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>(), Fps);
 
         var filter = AudioExportPlanner.EnvelopeVolumeFilter(breakpoints);
 
@@ -504,9 +507,9 @@ public sealed class AudioFadeDuckingTests
     {
         // 書き出し範囲がクリップ途中から始まる場合、ストリーム時刻0が
         // クリップ相対1秒に当たるよう、ブレークポイントが -1 秒ずれる。
-        var clip = MakeClip(start: 0, duration: 4);
-        clip.AudioFadeInSeconds = 2.0;
-        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>());
+        var clip = MakeClip(startFrame: 0, durationFrames: 120);
+        clip.AudioFadeInFrames = 60; // 2秒
+        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>(), Fps);
 
         var filter = AudioExportPlanner.EnvelopeVolumeFilter(breakpoints, envelopeStartLocalSeconds: 1.0);
 
@@ -516,9 +519,9 @@ public sealed class AudioFadeDuckingTests
     [Fact]
     public void BuildClipFilter_EnvelopeGoesAfterAsetptsBeforeAdelay()
     {
-        var clip = MakeClip(start: 0, duration: 4, reversed: true, speed: 2.0);
-        clip.AudioFadeInSeconds = 1.0;
-        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>());
+        var clip = MakeClip(startFrame: 0, durationFrames: 120, reversed: true, speed: 2.0);
+        clip.AudioFadeInFrames = 30; // 1秒
+        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>(), Fps);
 
         var filter = AudioExportPlanner.BuildClipFilter(
             1, clip, 0, 8.0, 500, "a1", 1.0, breakpoints, 0);
@@ -536,7 +539,7 @@ public sealed class AudioFadeDuckingTests
     [Fact]
     public void BuildClipFilter_NoEnvelope_UnchangedShape()
     {
-        var clip = MakeClip(start: 0, duration: 4);
+        var clip = MakeClip(startFrame: 0, durationFrames: 120);
         var filter = AudioExportPlanner.BuildClipFilter(1, clip, 0, 4.0, 0, "a1");
         Assert.Equal("[1:a]atrim=start=0.000:end=4.000,asetpts=PTS-STARTPTS,adelay=0:all=1[a1]", filter);
     }
@@ -560,9 +563,9 @@ public sealed class AudioFadeDuckingTests
         WriteWav(path, Enumerable.Repeat(0.5f, 8000).ToArray());
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Audio, "A1");
-        var bgm = MakeTarget(start: 0, duration: 1.0);
+        var bgm = MakeTarget(startFrame: 0, durationFrames: 30);
         bgm.SourcePath = path;
-        var narration = MakeClip(start: 0, duration: 1.0);
+        var narration = MakeClip(startFrame: 0, durationFrames: 30);
         narration.SourcePath = path;
         narration.DuckingRole = DuckingRole.Trigger;
         track.Clips.Add(bgm);
@@ -571,7 +574,7 @@ public sealed class AudioFadeDuckingTests
         var planner = new AudioExportPlanner(new MediaProbe(new FfmpegSettings()), null,
             new StubActivityProvider(new[] { new AudioSegment(0.2, 0.6) }));
 
-        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 1.0, CancellationToken.None);
+        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 30, CancellationToken.None);
 
         var bgmFilter = inputs.Single(i => i.Path == path && i.Filter.Contains("volume='"));
         Assert.Contains(":eval=frame", bgmFilter.Filter);
@@ -587,13 +590,13 @@ public sealed class AudioFadeDuckingTests
         WriteWav(path, Enumerable.Repeat(0.5f, 8000).ToArray());
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Audio, "A1");
-        var clip = MakeClip(start: 0, duration: 1.0);
+        var clip = MakeClip(startFrame: 0, durationFrames: 30);
         clip.SourcePath = path;
-        clip.AudioFadeInSeconds = 0.5;
+        clip.AudioFadeInFrames = 15; // 0.5秒
         track.Clips.Add(clip);
         var planner = new AudioExportPlanner(new MediaProbe(new FfmpegSettings()));
 
-        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 1.0, CancellationToken.None);
+        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 30, CancellationToken.None);
 
         Assert.Single(inputs);
         Assert.Contains("volume='", inputs[0].Filter);
@@ -608,13 +611,13 @@ public sealed class AudioFadeDuckingTests
         WriteWav(path, Enumerable.Repeat(0.5f, 8000).ToArray());
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Audio, "A1");
-        var clip = MakeClip(start: 0, duration: 1.0);
+        var clip = MakeClip(startFrame: 0, durationFrames: 30);
         clip.SourcePath = path;
         track.Clips.Add(clip);
         var planner = new AudioExportPlanner(new MediaProbe(new FfmpegSettings()), null,
             new StubActivityProvider(new[] { new AudioSegment(0, 1) }));
 
-        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 1.0, CancellationToken.None);
+        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 30, CancellationToken.None);
 
         Assert.Single(inputs);
         Assert.DoesNotContain("volume=", inputs[0].Filter);
@@ -628,8 +631,8 @@ public sealed class AudioFadeDuckingTests
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Audio, "A1");
         var clip = MakeTarget();
-        clip.AudioFadeInSeconds = 0.5;
-        clip.AudioFadeOutSeconds = 1.5;
+        clip.AudioFadeInFrames = 15; // 0.5秒
+        clip.AudioFadeOutFrames = 45; // 1.5秒
         clip.DuckingAmountDb = 18;
         clip.DuckingAttackSeconds = 0.2;
         clip.DuckingReleaseSeconds = 0.8;
@@ -639,8 +642,8 @@ public sealed class AudioFadeDuckingTests
         var loaded = ProjectStore.Deserialize(ProjectStore.Serialize(project));
 
         var c = loaded.Tracks[0].Clips[0];
-        Assert.Equal(0.5, c.AudioFadeInSeconds);
-        Assert.Equal(1.5, c.AudioFadeOutSeconds);
+        Assert.Equal(15, c.AudioFadeInFrames);
+        Assert.Equal(45, c.AudioFadeOutFrames);
         Assert.Equal(DuckingRole.Target, c.DuckingRole);
         Assert.Equal(18.0, c.DuckingAmountDb);
         Assert.Equal(0.2, c.DuckingAttackSeconds);
@@ -654,14 +657,14 @@ public sealed class AudioFadeDuckingTests
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Audio, "A1");
         var clip = MakeTarget();
-        clip.AudioFadeInSeconds = 0.5;
+        clip.AudioFadeInFrames = 15; // 0.5秒
         track.Clips.Add(clip);
 
         var node = JsonNode.Parse(ProjectStore.Serialize(project))!.AsObject();
         var clipNode = node["Tracks"]![0]!["Clips"]![0]!.AsObject();
         foreach (var name in new[]
                  {
-                     "AudioFadeInSeconds", "AudioFadeOutSeconds", "DuckingRole",
+                     "AudioFadeInFrames", "AudioFadeOutFrames", "DuckingRole",
                      "DuckingAmountDb", "DuckingAttackSeconds", "DuckingReleaseSeconds", "DuckingThresholdDb"
                  })
             Assert.True(clipNode.Remove(name), name);
@@ -669,8 +672,8 @@ public sealed class AudioFadeDuckingTests
         var loaded = ProjectStore.LoadFromJson(node.ToJsonString());
 
         var c = loaded.Tracks[0].Clips[0];
-        Assert.Equal(0.0, c.AudioFadeInSeconds);
-        Assert.Equal(0.0, c.AudioFadeOutSeconds);
+        Assert.Equal(0, c.AudioFadeInFrames);
+        Assert.Equal(0, c.AudioFadeOutFrames);
         Assert.Equal(DuckingRole.None, c.DuckingRole);
         Assert.Equal(12.0, c.DuckingAmountDb);
         Assert.Equal(0.10, c.DuckingAttackSeconds);
@@ -682,10 +685,10 @@ public sealed class AudioFadeDuckingTests
     public void Clip_Clone_PreservesFadeAndDucking()
     {
         var clip = MakeTarget();
-        clip.AudioFadeInSeconds = 0.5;
+        clip.AudioFadeInFrames = 15; // 0.5秒
         clip.DuckingAmountDb = 20;
         var copy = clip.Clone();
-        Assert.Equal(0.5, copy.AudioFadeInSeconds);
+        Assert.Equal(15, copy.AudioFadeInFrames);
         Assert.Equal(DuckingRole.Target, copy.DuckingRole);
         Assert.Equal(20.0, copy.DuckingAmountDb);
     }

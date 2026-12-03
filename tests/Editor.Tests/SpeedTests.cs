@@ -16,16 +16,18 @@ namespace Editor.Tests;
 /// <summary>速度変更（Clip.Speed）のテスト。</summary>
 public sealed class SpeedTests
 {
+    private const int Fps = 30;
+
     private static Clip MakeClip(
-        double startSeconds = 2, double durationSeconds = 4, double inPointSeconds = 10,
+        long startFrame = 60, long durationFrames = 120, long inPointFrames = 300,
         bool isReversed = false, double speed = 1.0)
         => new()
         {
             Kind = ClipKind.Video,
             SourcePath = "dummy.mp4",
-            StartSeconds = startSeconds,
-            DurationSeconds = durationSeconds,
-            InPointSeconds = inPointSeconds,
+            StartFrame = startFrame,
+            DurationFrames = durationFrames,
+            InPointFrames = inPointFrames,
             IsReversed = isReversed,
             Speed = speed
         };
@@ -37,9 +39,9 @@ public sealed class SpeedTests
     {
         // タイムライン 4 秒で素材 8 秒分進む（使用範囲は [10, 18]）。
         var clip = MakeClip(speed: 2.0);
-        Assert.Equal(10, clip.GetSourceTimeSeconds(2));
-        Assert.Equal(14, clip.GetSourceTimeSeconds(4));
-        Assert.Equal(18, clip.GetSourceTimeSeconds(6));
+        Assert.Equal(10, clip.GetSourceTimeSeconds(60, Fps));
+        Assert.Equal(14, clip.GetSourceTimeSeconds(120, Fps));
+        Assert.Equal(18, clip.GetSourceTimeSeconds(180, Fps));
     }
 
     [Fact]
@@ -47,9 +49,9 @@ public sealed class SpeedTests
     {
         // タイムライン 4 秒で素材 2 秒分進む（使用範囲は [10, 12]）。
         var clip = MakeClip(speed: 0.5);
-        Assert.Equal(10, clip.GetSourceTimeSeconds(2));
-        Assert.Equal(11, clip.GetSourceTimeSeconds(4));
-        Assert.Equal(12, clip.GetSourceTimeSeconds(6));
+        Assert.Equal(10, clip.GetSourceTimeSeconds(60, Fps));
+        Assert.Equal(11, clip.GetSourceTimeSeconds(120, Fps));
+        Assert.Equal(12, clip.GetSourceTimeSeconds(180, Fps));
     }
 
     [Fact]
@@ -57,9 +59,9 @@ public sealed class SpeedTests
     {
         // 逆再生＋2倍速：先頭では素材の末尾（18）、末尾では素材の先頭（10）。
         var clip = MakeClip(isReversed: true, speed: 2.0);
-        Assert.Equal(18, clip.GetSourceTimeSeconds(2));
-        Assert.Equal(14, clip.GetSourceTimeSeconds(4));
-        Assert.Equal(10, clip.GetSourceTimeSeconds(6));
+        Assert.Equal(18, clip.GetSourceTimeSeconds(60, Fps));
+        Assert.Equal(14, clip.GetSourceTimeSeconds(120, Fps));
+        Assert.Equal(10, clip.GetSourceTimeSeconds(180, Fps));
     }
 
     [Fact]
@@ -67,31 +69,31 @@ public sealed class SpeedTests
     {
         // 逆再生＋0.5倍速：使用範囲は [10, 12]。先頭では 12、末尾では 10。
         var clip = MakeClip(isReversed: true, speed: 0.5);
-        Assert.Equal(12, clip.GetSourceTimeSeconds(2));
-        Assert.Equal(11, clip.GetSourceTimeSeconds(4));
-        Assert.Equal(10, clip.GetSourceTimeSeconds(6));
+        Assert.Equal(12, clip.GetSourceTimeSeconds(60, Fps));
+        Assert.Equal(11, clip.GetSourceTimeSeconds(120, Fps));
+        Assert.Equal(10, clip.GetSourceTimeSeconds(180, Fps));
     }
 
     [Fact]
     public void GetSourceTimeSeconds_SpedClip_ClampsOutsideClipRange()
     {
         var clip = MakeClip(isReversed: true, speed: 2.0);
-        Assert.Equal(18, clip.GetSourceTimeSeconds(0));
-        Assert.Equal(10, clip.GetSourceTimeSeconds(99));
+        Assert.Equal(18, clip.GetSourceTimeSeconds(0, Fps));
+        Assert.Equal(10, clip.GetSourceTimeSeconds(2970, Fps));
     }
 
     [Fact]
-    public void GetTimelineTimeSeconds_IsInverseOfGetSourceTimeSeconds()
+    public void GetTimelineFrame_IsInverseOfGetSourceTimeSeconds()
     {
         // 順／逆 × 速度の全組み合わせで、素材→タイムライン→素材が往復すること。
         foreach (var reversed in new[] { false, true })
         foreach (var speed in new[] { 0.25, 0.5, 1.0, 2.0, 4.0 })
         {
             var clip = MakeClip(isReversed: reversed, speed: speed);
-            for (var t = clip.StartSeconds; t <= clip.EndSeconds; t += 0.5)
+            for (var f = clip.StartFrame; f <= clip.EndFrame; f += 15)
             {
-                var source = clip.GetSourceTimeSeconds(t);
-                Assert.Equal(t, clip.GetTimelineTimeSeconds(source), precision: 9);
+                var source = clip.GetSourceTimeSeconds(f, Fps);
+                Assert.Equal(f, clip.GetTimelineFrame(source, Fps));
             }
         }
     }
@@ -99,9 +101,9 @@ public sealed class SpeedTests
     [Fact]
     public void SourceDurationSeconds_IsDurationTimesSpeed()
     {
-        Assert.Equal(8, MakeClip(speed: 2.0).SourceDurationSeconds);
-        Assert.Equal(2, MakeClip(speed: 0.5).SourceDurationSeconds);
-        Assert.Equal(4, MakeClip().SourceDurationSeconds);
+        Assert.Equal(8, MakeClip(speed: 2.0).GetSourceDurationSeconds(Fps));
+        Assert.Equal(2, MakeClip(speed: 0.5).GetSourceDurationSeconds(Fps));
+        Assert.Equal(4, MakeClip().GetSourceDurationSeconds(Fps));
     }
 
     // ---- 速度の範囲 ----
@@ -180,10 +182,10 @@ public sealed class SpeedTests
         var clip = MakeClip();
         TimelineEditor.ChangeSpeed(clip, 2.0);
         Assert.Equal(2.0, clip.Speed);
-        Assert.Equal(2, clip.DurationSeconds); // タイムライン上の長さは半分。
-        Assert.Equal(4, clip.SourceDurationSeconds); // 素材の使用範囲は不変。
-        Assert.Equal(10, clip.InPointSeconds);
-        Assert.Equal(2, clip.StartSeconds);
+        Assert.Equal(60, clip.DurationFrames); // タイムライン上の長さは半分。
+        Assert.Equal(4, clip.GetSourceDurationSeconds(Fps)); // 素材の使用範囲は不変。
+        Assert.Equal(300, clip.InPointFrames);
+        Assert.Equal(60, clip.StartFrame);
     }
 
     [Fact]
@@ -192,8 +194,8 @@ public sealed class SpeedTests
         var clip = MakeClip();
         TimelineEditor.ChangeSpeed(clip, 0.5);
         Assert.Equal(0.5, clip.Speed);
-        Assert.Equal(8, clip.DurationSeconds);
-        Assert.Equal(4, clip.SourceDurationSeconds);
+        Assert.Equal(240, clip.DurationFrames);
+        Assert.Equal(4, clip.GetSourceDurationSeconds(Fps));
     }
 
     [Fact]
@@ -204,7 +206,7 @@ public sealed class SpeedTests
         TimelineEditor.ChangeSpeed(clip, 0.25);
         TimelineEditor.ChangeSpeed(clip, 1.0);
         Assert.Equal(1.0, clip.Speed);
-        Assert.Equal(4, clip.DurationSeconds);
+        Assert.Equal(120, clip.DurationFrames);
     }
 
     [Fact]
@@ -213,7 +215,7 @@ public sealed class SpeedTests
         var clip = MakeClip();
         TimelineEditor.ChangeSpeed(clip, 100);
         Assert.Equal(Clip.MaxSpeed, clip.Speed);
-        Assert.Equal(1, clip.DurationSeconds); // 使用範囲 4 秒 ÷ 4倍 = 1 秒。
+        Assert.Equal(30, clip.DurationFrames); // 使用範囲 4 秒 ÷ 4倍 = 1 秒（30フレーム）。
     }
 
     // ---- 分割・トリミングとの整合 ----
@@ -227,17 +229,17 @@ public sealed class SpeedTests
         var clip = MakeClip(speed: 2.0);
         track.Clips.Add(clip);
 
-        var second = TimelineEditor.SplitClip(track, clip, 4);
+        var second = TimelineEditor.SplitClip(track, clip, 120);
         Assert.NotNull(second);
-        Assert.Equal(2, clip.DurationSeconds);
-        Assert.Equal(10, clip.InPointSeconds);
-        Assert.Equal(4, second!.StartSeconds);
-        Assert.Equal(2, second.DurationSeconds);
-        Assert.Equal(14, second.InPointSeconds);
+        Assert.Equal(60, clip.DurationFrames);
+        Assert.Equal(300, clip.InPointFrames);
+        Assert.Equal(120, second!.StartFrame);
+        Assert.Equal(60, second.DurationFrames);
+        Assert.Equal(420, second.InPointFrames);
         Assert.Equal(2.0, second.Speed);
         // 分割後も両クリップの再生がつながる。
-        Assert.Equal(14, clip.GetSourceTimeSeconds(4));
-        Assert.Equal(14, second.GetSourceTimeSeconds(4));
+        Assert.Equal(14, clip.GetSourceTimeSeconds(120, Fps));
+        Assert.Equal(14, second.GetSourceTimeSeconds(120, Fps));
     }
 
     [Fact]
@@ -249,16 +251,16 @@ public sealed class SpeedTests
         var clip = MakeClip(isReversed: true, speed: 2.0);
         track.Clips.Add(clip);
 
-        var second = TimelineEditor.SplitClip(track, clip, 4);
+        var second = TimelineEditor.SplitClip(track, clip, 120);
         Assert.NotNull(second);
-        Assert.Equal(2, clip.DurationSeconds);
-        Assert.Equal(14, clip.InPointSeconds);
-        Assert.Equal(2, second!.DurationSeconds);
-        Assert.Equal(10, second.InPointSeconds);
+        Assert.Equal(60, clip.DurationFrames);
+        Assert.Equal(420, clip.InPointFrames);
+        Assert.Equal(60, second!.DurationFrames);
+        Assert.Equal(300, second.InPointFrames);
         Assert.True(second.IsReversed);
         Assert.Equal(2.0, second.Speed);
-        Assert.Equal(14, clip.GetSourceTimeSeconds(4));
-        Assert.Equal(14, second.GetSourceTimeSeconds(4));
+        Assert.Equal(14, clip.GetSourceTimeSeconds(120, Fps));
+        Assert.Equal(14, second.GetSourceTimeSeconds(120, Fps));
     }
 
     [Fact]
@@ -266,11 +268,11 @@ public sealed class SpeedTests
     {
         // 2倍速で先頭を 1 秒（タイムライン）削ると、素材は 2 秒分進む。
         var clip = MakeClip(speed: 2.0);
-        TimelineEditor.TrimClipStart(clip, 3);
-        Assert.Equal(3, clip.StartSeconds);
-        Assert.Equal(3, clip.DurationSeconds);
-        Assert.Equal(12, clip.InPointSeconds);
-        Assert.Equal(12, clip.GetSourceTimeSeconds(3));
+        TimelineEditor.TrimClipStart(clip, 90);
+        Assert.Equal(90, clip.StartFrame);
+        Assert.Equal(90, clip.DurationFrames);
+        Assert.Equal(360, clip.InPointFrames);
+        Assert.Equal(12, clip.GetSourceTimeSeconds(90, Fps));
     }
 
     [Fact]
@@ -278,11 +280,11 @@ public sealed class SpeedTests
     {
         // 逆再生で先頭を削ると素材の末尾側が削れる（イン点は変わらない）。
         var clip = MakeClip(isReversed: true, speed: 2.0);
-        TimelineEditor.TrimClipStart(clip, 3);
-        Assert.Equal(3, clip.DurationSeconds);
-        Assert.Equal(10, clip.InPointSeconds);
+        TimelineEditor.TrimClipStart(clip, 90);
+        Assert.Equal(90, clip.DurationFrames);
+        Assert.Equal(300, clip.InPointFrames);
         // 使用範囲は [10, 16] になり、先頭は素材 16 から始まる。
-        Assert.Equal(16, clip.GetSourceTimeSeconds(3));
+        Assert.Equal(16, clip.GetSourceTimeSeconds(90, Fps));
     }
 
     [Fact]
@@ -290,21 +292,21 @@ public sealed class SpeedTests
     {
         // 逆再生＋2倍速で末尾を 1 秒（タイムライン）削ると、素材の先頭側が 2 秒分削れる。
         var clip = MakeClip(isReversed: true, speed: 2.0);
-        TimelineEditor.TrimClipEnd(clip, 5);
-        Assert.Equal(3, clip.DurationSeconds);
-        Assert.Equal(12, clip.InPointSeconds);
-        Assert.Equal(18, clip.GetSourceTimeSeconds(2));
-        Assert.Equal(12, clip.GetSourceTimeSeconds(5));
+        TimelineEditor.TrimClipEnd(clip, 150);
+        Assert.Equal(90, clip.DurationFrames);
+        Assert.Equal(360, clip.InPointFrames);
+        Assert.Equal(18, clip.GetSourceTimeSeconds(60, Fps));
+        Assert.Equal(12, clip.GetSourceTimeSeconds(150, Fps));
     }
 
     [Fact]
     public void TrimClipEnd_ForwardSpeed2_KeepsInPoint()
     {
         var clip = MakeClip(speed: 2.0);
-        TimelineEditor.TrimClipEnd(clip, 5);
-        Assert.Equal(3, clip.DurationSeconds);
-        Assert.Equal(10, clip.InPointSeconds);
-        Assert.Equal(16, clip.GetSourceTimeSeconds(5));
+        TimelineEditor.TrimClipEnd(clip, 150);
+        Assert.Equal(90, clip.DurationFrames);
+        Assert.Equal(300, clip.InPointFrames);
+        Assert.Equal(16, clip.GetSourceTimeSeconds(150, Fps));
     }
 
     // ---- 書き出し用フィルタ（タイムライン書き出し） ----
@@ -371,7 +373,7 @@ public sealed class SpeedTests
         track.Clips.Add(MakeClip(speed: 2.0));
         var planner = new AudioExportPlanner(new FakeProbe());
 
-        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 10, CancellationToken.None);
+        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 300, CancellationToken.None);
 
         Assert.Single(inputs);
         Assert.Equal(
@@ -389,7 +391,7 @@ public sealed class SpeedTests
         track.Clips.Add(MakeClip(isReversed: true, speed: 2.0));
         var planner = new AudioExportPlanner(new FakeProbe());
 
-        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 3, 5, CancellationToken.None);
+        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 90, 150, CancellationToken.None);
 
         Assert.Single(inputs);
         Assert.Equal(
@@ -452,9 +454,9 @@ public sealed class SpeedTests
         var track = project.AddTrack(TrackKind.Video, "V1");
         track.Clips.Add(MakeClip(speed: 2.0));
 
-        using var frame1 = await renderer.RenderFrameAsync(project, 2, 64, 36);
-        using var frame2 = await renderer.RenderFrameAsync(project, 3, 64, 36);
-        using var frame3 = await renderer.RenderFrameAsync(project, 5, 64, 36);
+        using var frame1 = await renderer.RenderFrameAsync(project, 60, 64, 36);
+        using var frame2 = await renderer.RenderFrameAsync(project, 90, 64, 36);
+        using var frame3 = await renderer.RenderFrameAsync(project, 150, 64, 36);
 
         Assert.Equal(new[] { 10.0, 12.0, 16.0 }, source.RequestedTimes);
     }
@@ -468,8 +470,8 @@ public sealed class SpeedTests
         var track = project.AddTrack(TrackKind.Video, "V1");
         track.Clips.Add(MakeClip(isReversed: true, speed: 0.5));
 
-        using var frame1 = await renderer.RenderFrameAsync(project, 2, 64, 36);
-        using var frame2 = await renderer.RenderFrameAsync(project, 4, 64, 36);
+        using var frame1 = await renderer.RenderFrameAsync(project, 60, 64, 36);
+        using var frame2 = await renderer.RenderFrameAsync(project, 120, 64, 36);
 
         // 使用範囲 [10, 12] を逆向きにゆっくり進む。
         Assert.Equal(new[] { 12.0, 11.0 }, source.RequestedTimes);
@@ -503,9 +505,9 @@ public sealed class SpeedTests
             Id = "audio1",
             Kind = ClipKind.Audio,
             SourcePath = "music.mp3",
-            StartSeconds = 2,
-            InPointSeconds = 10,
-            DurationSeconds = 4,
+            StartFrame = 60,
+            InPointFrames = 300,
+            DurationFrames = 120,
             Speed = 2.0
         };
         var target = MakeClip();
@@ -520,9 +522,9 @@ public sealed class SpeedTests
         track.Clips.Add(target);
 
         var provider = new FixedEnergyProvider();
-        TimelineEvaluator.EvaluateProject(project, 3, provider);
+        TimelineEvaluator.EvaluateProject(project, 90, provider);
 
-        // タイムライン 3 秒のとき、2倍速の音源は素材 12 秒の位置を流している。
+        // タイムライン 3 秒（フレーム 90）のとき、2倍速の音源は素材 12 秒の位置を流している。
         Assert.Contains(("audio1", 12.0), provider.Calls);
     }
 

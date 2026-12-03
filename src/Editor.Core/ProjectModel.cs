@@ -12,6 +12,14 @@ public enum GridMode
     Beat
 }
 
+/// <summary>テキストクリップの行揃え。ブロック（最も長い行）の幅を基準に各行を寄せる。</summary>
+public enum TextAlignment
+{
+    Left,
+    Center,
+    Right
+}
+
 /// <summary>トラック種別。</summary>
 public enum TrackKind
 {
@@ -28,7 +36,9 @@ public enum ClipKind
     Image,
     Text,
     /// <summary>音の可視化クリップ（スペクトル・波形・リサジュー）。素材ファイルを持たず、Clip.Visualization の設定で描く。</summary>
-    Visualization
+    Visualization,
+    /// <summary>単色背景クリップ（段階C・C2）。素材ファイルを持たず、Clip.FillColorHex の色で全面を塗る。値は .veproj に保存されるため末尾に追加した（既存の値の順序は変えない）。</summary>
+    SolidColor
 }
 
 /// <summary>音の可視化の種類（設計プラン 4章）。タイムライン上の可視化クリップが描く内容。</summary>
@@ -36,7 +46,11 @@ public enum VisualizationKind
 {
     Spectrum,
     Waveform,
-    Lissajous
+    Lissajous,
+    /// <summary>スペクトログラム（段階C・C1）。時間×周波数の二次元表示。値は .veproj に保存されるため末尾に追加した。</summary>
+    Spectrogram,
+    /// <summary>パーティクル（段階D・D1）。シード固定の決定的な解析モデルで描く（ParticleModel 参照）。値は .veproj に保存されるため末尾に追加した。</summary>
+    Particles
 }
 
 /// <summary>
@@ -63,6 +77,7 @@ public sealed class VisualizationSettings
     private double _lineWidth = 2.0;
     private double _windowSeconds = 0.1;
     private double _trailSeconds = 0.25;
+    private double _spectrogramSeconds = 4.0;
 
     /// <summary>スペクトルの対象帯域の下限（Hz、1〜20000）。非有限値は既定値に戻す（UIのテキスト入力で "NaN" 等が入っても壊れないように）。</summary>
     public double LowHz
@@ -113,6 +128,68 @@ public sealed class VisualizationSettings
         set => _trailSeconds = double.IsFinite(value) ? value : 0.25;
     }
 
+    // --- スペクトログラム用 ---
+    /// <summary>
+    /// スペクトログラムの表示区間の長さ（秒、0.5〜30。既定 4）。表示フレーム時点を右端とし、
+    /// 過去この長さ分のスペクトル列を横軸＝時間で並べる。縦軸の帯域・本数・対数/線形は
+    /// スペクトルと同じ LowHz / HighHz / BandCount / Logarithmic を流用する。
+    /// 非有限値は既定値に戻す。旧プロジェクト（JSON に項目無し）は 4 秒として開ける。
+    /// </summary>
+    public double SpectrogramSeconds
+    {
+        get => _spectrogramSeconds;
+        set => _spectrogramSeconds = double.IsFinite(value) ? value : 4.0;
+    }
+
+    // --- パーティクル用（段階D・D1） ---
+    private double _particleRate = 90;
+    private double _particleLifetimeSeconds = 1.5;
+    private double _particleSpeed = 160;
+    private double _particleGravity = 240;
+    private double _particleSize = 5;
+
+    /// <summary>
+    /// パーティクルの乱数シード（段階D・D1）。各パーティクルの初速・大きさ・寿命のばらつきは
+    /// このシードとパーティクル番号だけから決定的に決まる（ParticleModel）。同じシード・同じ
+    /// フレームは常に同じ模様になる。旧プロジェクト（JSON に項目無し）は既定値として開ける。
+    /// </summary>
+    public int ParticleSeed { get; set; } = 12345;
+
+    /// <summary>パーティクルの発生量（個／秒、1〜1000。既定 90）。非有限値は既定値に戻す。</summary>
+    public double ParticleRate
+    {
+        get => _particleRate;
+        set => _particleRate = double.IsFinite(value) ? value : 90;
+    }
+
+    /// <summary>パーティクルの寿命（秒、0.1〜10。既定 1.5）。個体ごとの寿命はこの値に 0.7〜1.3 の決定的な係数を掛けたもの。非有限値は既定値に戻す。</summary>
+    public double ParticleLifetimeSeconds
+    {
+        get => _particleLifetimeSeconds;
+        set => _particleLifetimeSeconds = double.IsFinite(value) ? value : 1.5;
+    }
+
+    /// <summary>パーティクルの初速の基準（px／秒、0〜1000。既定 160）。画面下端から上向きに噴き上がる速さの目安。非有限値は既定値に戻す。</summary>
+    public double ParticleSpeed
+    {
+        get => _particleSpeed;
+        set => _particleSpeed = double.IsFinite(value) ? value : 160;
+    }
+
+    /// <summary>パーティクルにかかる重力（px／秒²、-2000〜2000。既定 240＝下向きに落ちる。負で上向きに加速＝浮き上がる）。非有限値は既定値に戻す。</summary>
+    public double ParticleGravity
+    {
+        get => _particleGravity;
+        set => _particleGravity = double.IsFinite(value) ? value : 240;
+    }
+
+    /// <summary>パーティクルの大きさ（直径 px、0.5〜40。既定 5）。個体ごとの大きさはこの値に 0.6〜1.4 の決定的な係数を掛けたもの。非有限値は既定値に戻す。</summary>
+    public double ParticleSize
+    {
+        get => _particleSize;
+        set => _particleSize = double.IsFinite(value) ? value : 5;
+    }
+
     public VisualizationSettings Clone() => (VisualizationSettings)MemberwiseClone();
 
     /// <summary>キーフレーム化できる項目のパラメータ名（"Visualization:Gain" など）。</summary>
@@ -134,6 +211,12 @@ public sealed class VisualizationSettings
     public static double ClampLineWidth(double value) => double.IsNaN(value) ? 2.0 : Math.Clamp(value, 0.5, 10);
     public static double ClampWindowSeconds(double value) => double.IsNaN(value) ? 0.1 : Math.Clamp(value, 0.02, 1);
     public static double ClampTrailSeconds(double value) => double.IsNaN(value) ? 0.25 : Math.Clamp(value, 0, 1);
+    public static double ClampSpectrogramSeconds(double value) => double.IsNaN(value) ? 4.0 : Math.Clamp(value, 0.5, 30);
+    public static double ClampParticleRate(double value) => double.IsNaN(value) ? 90 : Math.Clamp(value, 1, 1000);
+    public static double ClampParticleLifetimeSeconds(double value) => double.IsNaN(value) ? 1.5 : Math.Clamp(value, 0.1, 10);
+    public static double ClampParticleSpeed(double value) => double.IsNaN(value) ? 160 : Math.Clamp(value, 0, 1000);
+    public static double ClampParticleGravity(double value) => double.IsNaN(value) ? 240 : Math.Clamp(value, -2000, 2000);
+    public static double ClampParticleSize(double value) => double.IsNaN(value) ? 5 : Math.Clamp(value, 0.5, 40);
 
     /// <summary>項目ごとのキーフレーム値の範囲に丸める（描画・評価側の最終防衛。UI側でも同じ範囲で丸める）。</summary>
     public static double ClampKeyframeValue(string field, double value) => field switch
@@ -496,17 +579,17 @@ public enum Interpolation
     EaseInOut
 }
 
-/// <summary>1つのキーフレーム。時刻はクリップ先頭からの相対秒。</summary>
+/// <summary>1つのキーフレーム。位置はクリップ先頭からの相対フレーム（プロジェクトフレーム）。</summary>
 public sealed class Keyframe
 {
-    private double _timeSeconds;
+    private long _timeFrames;
     private double _value;
 
-    /// <summary>クリップ先頭からの相対秒。非有限値は 0 に戻す（並べ替え・補間が NaN で壊れないように）。</summary>
-    public double TimeSeconds
+    /// <summary>クリップ先頭からの相対フレーム。負値は 0 に戻す（並べ替え・補間が壊れないように）。</summary>
+    public long TimeFrames
     {
-        get => _timeSeconds;
-        set => _timeSeconds = double.IsFinite(value) ? value : 0;
+        get => _timeFrames;
+        set => _timeFrames = Math.Max(0, value);
     }
 
     /// <summary>値。非有限値は 0 に戻す。</summary>
@@ -519,9 +602,9 @@ public sealed class Keyframe
 
     public Keyframe() { }
 
-    public Keyframe(double timeSeconds, double value, Interpolation interpolation = Interpolation.Linear)
+    public Keyframe(long timeFrames, double value, Interpolation interpolation = Interpolation.Linear)
     {
-        TimeSeconds = timeSeconds;
+        TimeFrames = timeFrames;
         Value = value;
         Interpolation = interpolation;
     }
@@ -543,17 +626,17 @@ public sealed class KeyframeTrack
     private List<Keyframe> _keyframes = new();
 
     /// <summary>
-    /// キーフレーム列（常に時刻の昇順）。代入時は時刻順に並べ替えて正規化する。
+    /// キーフレーム列（常にフレームの昇順）。代入時はフレーム順に並べ替えて正規化する。
     /// 直接の Add / AddRange は順序を崩すため使わず、AddKeyframe を使うこと。
     /// </summary>
     public List<Keyframe> Keyframes
     {
         get => _keyframes;
-        set => _keyframes = (value ?? new List<Keyframe>()).OrderBy(k => k.TimeSeconds).ToList();
+        set => _keyframes = (value ?? new List<Keyframe>()).OrderBy(k => k.TimeFrames).ToList();
     }
 
     /// <summary>
-    /// キーフレームを時刻順の正しい位置に挿入する（安定：同じ時刻があればその後ろに入れる。
+    /// キーフレームをフレーム順の正しい位置に挿入する（安定：同じフレームがあればその後ろに入れる。
     /// 従来 Evaluate 内の OrderBy（安定ソート）と同じ順序になる）。
     /// </summary>
     public void AddKeyframe(Keyframe keyframe)
@@ -563,7 +646,7 @@ public sealed class KeyframeTrack
         while (lo < hi)
         {
             var mid = (lo + hi) / 2;
-            if (_keyframes[mid].TimeSeconds <= keyframe.TimeSeconds)
+            if (_keyframes[mid].TimeFrames <= keyframe.TimeFrames)
                 lo = mid + 1;
             else
                 hi = mid;
@@ -575,46 +658,46 @@ public sealed class KeyframeTrack
     public bool RemoveKeyframe(Keyframe keyframe) => _keyframes.Remove(keyframe);
 
     /// <summary>
-    /// キーフレーム列を時刻順に並べ替える（安定ソート）。キーフレームの時刻を
+    /// キーフレーム列をフレーム順に並べ替える（安定ソート）。キーフレームの位置を
     /// 直接書き換えた後など、順序が崩れたときに呼ぶ。
     /// </summary>
     public void SortKeyframes()
     {
         if (_keyframes.Count < 2)
             return;
-        var sorted = _keyframes.OrderBy(k => k.TimeSeconds).ToList();
+        var sorted = _keyframes.OrderBy(k => k.TimeFrames).ToList();
         _keyframes.Clear();
         _keyframes.AddRange(sorted);
     }
 
-    /// <summary>クリップ相対時刻における値を補間して返す。キーフレームが時刻順であることを前提とする。</summary>
-    public double Evaluate(double timeSeconds, double defaultValue)
+    /// <summary>クリップ相対フレームにおける値を補間して返す。キーフレームがフレーム順であることを前提とする。localFrame は書き出し時のサンプリングで非整数にもなる。</summary>
+    public double Evaluate(double localFrame, double defaultValue)
     {
         if (Keyframes.Count == 0)
             return defaultValue;
 
-        if (timeSeconds <= Keyframes[0].TimeSeconds)
+        if (localFrame <= Keyframes[0].TimeFrames)
             return Keyframes[0].Value;
 
         var last = Keyframes[^1];
-        if (timeSeconds >= last.TimeSeconds)
+        if (localFrame >= last.TimeFrames)
             return last.Value;
 
         for (var i = 0; i < Keyframes.Count - 1; i++)
         {
             var a = Keyframes[i];
             var b = Keyframes[i + 1];
-            if (timeSeconds < a.TimeSeconds || timeSeconds > b.TimeSeconds)
+            if (localFrame < a.TimeFrames || localFrame > b.TimeFrames)
                 continue;
 
             if (a.Interpolation == Interpolation.Hold)
                 return a.Value;
 
-            var span = b.TimeSeconds - a.TimeSeconds;
+            var span = (double)b.TimeFrames - a.TimeFrames;
             if (span <= 0)
                 return b.Value;
 
-            var t = (timeSeconds - a.TimeSeconds) / span;
+            var t = (localFrame - a.TimeFrames) / span;
             if (a.Interpolation == Interpolation.EaseInOut)
                 t = t * t * (3 - 2 * t); // smoothstep
 
@@ -646,45 +729,49 @@ public sealed class Clip
     /// <summary>素材ファイルへのパス。テキストクリップでは空。</summary>
     public string SourcePath { get; set; } = string.Empty;
 
-    private double _startSeconds;
-    private double _durationSeconds;
-    private double _inPointSeconds;
-    private double _transitionDurationSeconds = 1.0;
+    private long _startFrame;
+    private long _durationFrames;
+    private long _inPointFrames;
+    private long _transitionDurationFrames = 30;
     private double _fontSize = 64;
     private double _brightness;
     private double _contrast = 1.0;
     private double _noiseReductionStrength = 0.5;
     private double _normalizeTargetDb = AudioNormalizer.DefaultTargetDb;
 
-    /// <summary>タイムライン上の開始時刻（秒）。非有限値は 0 に戻す（インスペクタのテキスト欄はこのプロパティへ直接バインドされるため、"NaN" 等が入ってもプロジェクト全体の長さ計算へ伝播しないように）。</summary>
-    public double StartSeconds
+    /// <summary>タイムライン上の開始フレーム（プロジェクトフレーム）。負値は 0 に戻す。</summary>
+    public long StartFrame
     {
-        get => _startSeconds;
-        set => _startSeconds = double.IsFinite(value) ? value : 0;
+        get => _startFrame;
+        set => _startFrame = Math.Max(0, value);
     }
 
-    /// <summary>タイムライン上での長さ（秒）。非有限値は 0 に戻す。</summary>
-    public double DurationSeconds
+    /// <summary>タイムライン上での長さ（フレーム数）。負値は 0 に戻す。</summary>
+    public long DurationFrames
     {
-        get => _durationSeconds;
-        set => _durationSeconds = double.IsFinite(value) ? value : 0;
+        get => _durationFrames;
+        set => _durationFrames = Math.Max(0, value);
     }
 
-    /// <summary>素材内での開始位置（イン点、秒）。トリミングで変わる。非有限値は 0 に戻す。</summary>
-    public double InPointSeconds
+    /// <summary>
+    /// 素材内での開始位置（イン点、プロジェクトフレーム換算）。トリミングで変わる。負値は 0 に戻す。
+    /// 素材自身のフレームではなくプロジェクトのグリッドで数え、素材時刻（秒）への変換は
+    /// メディア境界（GetSourceTimeSeconds）でのみ行う。
+    /// </summary>
+    public long InPointFrames
     {
-        get => _inPointSeconds;
-        set => _inPointSeconds = double.IsFinite(value) ? value : 0;
+        get => _inPointFrames;
+        set => _inPointFrames = Math.Max(0, value);
     }
 
     /// <summary>開始側のトランジション種別（前のクリップとの境界）。既定はなし。</summary>
     public TransitionKind TransitionKind { get; set; } = TransitionKind.None;
 
-    /// <summary>開始側トランジションの長さ（秒）。境界を中心に前後半分ずつ広がる。既定 1.0 秒。非有限値は既定値に戻す（0 以下は評価側で「トランジション無し」として扱う既存の意味を保つ）。</summary>
-    public double TransitionDurationSeconds
+    /// <summary>開始側トランジションの長さ（フレーム）。境界を中心に前後半分ずつ広がる。既定 30 フレーム（30fps で 1.0 秒相当）。負値は 0 に戻す（0 は評価側で「トランジション無し」として扱う既存の意味を保つ）。</summary>
+    public long TransitionDurationFrames
     {
-        get => _transitionDurationSeconds;
-        set => _transitionDurationSeconds = double.IsFinite(value) ? value : 1.0;
+        get => _transitionDurationFrames;
+        set => _transitionDurationFrames = Math.Max(0, value);
     }
 
     // --- テキストクリップ用 ---
@@ -697,6 +784,40 @@ public sealed class Clip
         set => _fontSize = double.IsFinite(value) ? value : 64;
     }
     public string FontColorHex { get; set; } = "#FFFFFFFF";
+
+    /// <summary>行揃え。既定は中央（従来の描画）。旧プロジェクト（JSON に項目無し）は中央として開ける。</summary>
+    public TextAlignment TextAlignment { get; set; } = TextAlignment.Center;
+
+    private double _textLineHeight = 1.2;
+    private double _textOutlineWidth;
+    private double _textBackgroundOpacity;
+
+    /// <summary>行間（フォントサイズに対する倍率）。既定 1.2。クリップ内改行（\n）の行送りに使う。代入時に [0.5, 3.0] へ丸める（非有限値は既定値に戻す）。旧プロジェクトは 1.2 として開ける。</summary>
+    public double TextLineHeight
+    {
+        get => _textLineHeight;
+        set => _textLineHeight = double.IsFinite(value) ? Math.Clamp(value, 0.5, 3.0) : 1.2;
+    }
+
+    /// <summary>縁取りの色。太さが 0 のときは使われない。</summary>
+    public string TextOutlineColorHex { get; set; } = "#FF000000";
+
+    /// <summary>縁取りの太さ（フォントサイズと同じ単位系。描画時に実効スケールを掛ける）。0（既定）で縁取りなし。代入時に [0, 100] へ丸める（非有限値は 0 に戻す）。旧プロジェクトは 0 として開ける。</summary>
+    public double TextOutlineWidth
+    {
+        get => _textOutlineWidth;
+        set => _textOutlineWidth = double.IsFinite(value) ? Math.Clamp(value, 0, 100) : 0;
+    }
+
+    /// <summary>背景ボックスの色。不透明度が 0 のときは使われない。</summary>
+    public string TextBackgroundColorHex { get; set; } = "#FF000000";
+
+    /// <summary>背景ボックスの不透明度（0〜1）。0（既定）でボックスなし。代入時に [0, 1] へ丸める（非有限値は 0 に戻す）。旧プロジェクトは 0 として開ける。</summary>
+    public double TextBackgroundOpacity
+    {
+        get => _textBackgroundOpacity;
+        set => _textBackgroundOpacity = double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0;
+    }
 
     /// <summary>テキストクリップのインアニメーション。Kind=None（既定）で無し。旧プロジェクト（JSON に項目無し）は Kind=None として開ける。</summary>
     public TextAnimation AnimationIn { get; set; } = new();
@@ -731,6 +852,14 @@ public sealed class Clip
     /// <summary>音の可視化クリップの設定。Kind が Visualization のクリップだけが持つ（それ以外は null）。</summary>
     public VisualizationSettings? Visualization { get; set; }
 
+    /// <summary>
+    /// 単色背景クリップ（Kind が SolidColor）の塗り色（"#AARRGGBB" 形式。アルファも色に含む）。
+    /// 他の種別では使わない。サイズはプロジェクト解像度に追従し（素材を持たないため）、
+    /// 位置・拡大率・不透明度・ブレンド・エフェクトは通常クリップと同じ経路で適用される。
+    /// 旧プロジェクト（JSON に項目無し）は黒として開ける。
+    /// </summary>
+    public string FillColorHex { get; set; } = "#FF000000";
+
     /// <summary>ノイズ除去を書き出し時に適用するか（フェーズ3）。プレビューでは反映されない。</summary>
     public bool NoiseReductionEnabled { get; set; }
 
@@ -751,28 +880,28 @@ public sealed class Clip
         set => _normalizeTargetDb = double.IsFinite(value) ? value : AudioNormalizer.DefaultTargetDb;
     }
 
-    private double _audioFadeInSeconds;
-    private double _audioFadeOutSeconds;
+    private long _audioFadeInFrames;
+    private long _audioFadeOutFrames;
 
     /// <summary>
-    /// 音声フェードインの長さ（タイムライン秒、0〜60。0 で無し）。
-    /// タイムライン秒で解釈する（素材秒ではない）ため、速度変更しても
-    /// 「タイムラインで何秒かけて聞こえ始めるか」は変わらない。逆再生でも
+    /// 音声フェードインの長さ（タイムラインフレーム。0 で無し）。
+    /// タイムラインのフレームで解釈する（素材の時間ではない）ため、速度変更しても
+    /// 「タイムラインで何フレームかけて聞こえ始めるか」は変わらない。逆再生でも
     /// 向きはタイムライン基準（クリップ先頭がフェードイン）。
-    /// 代入時に AudioGainEnvelope.ClampFadeSeconds で丸める。旧プロジェクト
-    /// （JSON に項目無し）は 0（フェード無し）として開ける。
+    /// 秒への換算と上限（60秒）の適用は音声境界（AudioGainEnvelope）で行う。
+    /// 負値は 0 に戻す。旧プロジェクト（JSON に項目無し）は 0（フェード無し）として開ける。
     /// </summary>
-    public double AudioFadeInSeconds
+    public long AudioFadeInFrames
     {
-        get => _audioFadeInSeconds;
-        set => _audioFadeInSeconds = AudioGainEnvelope.ClampFadeSeconds(value);
+        get => _audioFadeInFrames;
+        set => _audioFadeInFrames = Math.Max(0, value);
     }
 
-    /// <summary>音声フェードアウトの長さ（タイムライン秒、0〜60。0 で無し）。解釈は AudioFadeInSeconds と同じ。</summary>
-    public double AudioFadeOutSeconds
+    /// <summary>音声フェードアウトの長さ（タイムラインフレーム。0 で無し）。解釈は AudioFadeInFrames と同じ。</summary>
+    public long AudioFadeOutFrames
     {
-        get => _audioFadeOutSeconds;
-        set => _audioFadeOutSeconds = AudioGainEnvelope.ClampFadeSeconds(value);
+        get => _audioFadeOutFrames;
+        set => _audioFadeOutFrames = Math.Max(0, value);
     }
 
     /// <summary>
@@ -842,7 +971,7 @@ public sealed class Clip
 
     /// <summary>
     /// 再生速度（倍率。1.0 が等速、0.5 がスロー、2.0 が2倍速）。
-    /// タイムライン上の長さ（DurationSeconds）は「素材の使用範囲 ÷ 速度」で決まるため、
+    /// タイムライン上の長さ（DurationFrames）は「素材の使用範囲 ÷ 速度」で決まるため、
     /// 速度を変えると長さも変わる（変更は TimelineEditor.ChangeSpeed が素材範囲を保って行う。
     /// このプロパティへの直接代入は長さを変えない）。
     /// 代入時に [MinSpeed, MaxSpeed] へ丸める（NaN は 1.0）。JSON 読み込みもセッターを通るため、
@@ -860,45 +989,61 @@ public sealed class Clip
     public static double ClampSpeed(double value)
         => double.IsNaN(value) ? 1.0 : Math.Clamp(value, MinSpeed, MaxSpeed);
 
-    /// <summary>素材の使用範囲の長さ（秒）＝ タイムライン上の長さ × 速度。ピーク解析の範囲・書き出しの切り出し範囲など、素材側の長さが要る場所で使う。</summary>
-    public double SourceDurationSeconds => DurationSeconds * Speed;
+    /// <summary>素材の使用範囲の長さ（プロジェクトフレーム換算、端数あり）＝ タイムライン上の長さ × 速度。</summary>
+    public double SourceDurationFramesExact => DurationFrames * Speed;
+
+    /// <summary>素材の使用範囲の長さ（秒）＝ タイムライン上の長さ × 速度 ÷ fps。ピーク解析の範囲・書き出しの切り出し範囲など、素材側の長さ（秒）が要る場所で使う。</summary>
+    public double GetSourceDurationSeconds(int frameRate) => SourceDurationFramesExact / FrameTime.EffectiveFrameRate(frameRate);
+
+    /// <summary>イン点の素材内時刻（秒）＝ InPointFrames ÷ fps。素材側の長さ（秒）が要る場所（ピーク解析の開始位置など）で使う。</summary>
+    public double GetInPointSeconds(int frameRate) => (double)InPointFrames / FrameTime.EffectiveFrameRate(frameRate);
 
     public List<KeyframeTrack> KeyframeTracks { get; set; } = new();
 
-    public double EndSeconds => StartSeconds + DurationSeconds;
+    /// <summary>クリップの終了フレーム（排他）。有効区間は [StartFrame, EndFrame)。</summary>
+    public long EndFrame => StartFrame + DurationFrames;
 
-    public bool IsActiveAt(double timeSeconds)
-        => timeSeconds >= StartSeconds && timeSeconds < EndSeconds;
+    /// <summary>フレームがクリップの有効区間 [StartFrame, EndFrame) に入っているか。終端フレームは次のクリップ（または背景）に属する。</summary>
+    public bool IsActiveAt(long frame)
+        => frame >= StartFrame && frame < EndFrame;
+
+    /// <summary>フレーム位置（書き出しサンプリング用の非整数も可）がクリップの有効区間 [StartFrame, EndFrame) に入っているか。</summary>
+    public bool IsActiveAt(double frame)
+        => frame >= StartFrame && frame < EndFrame;
 
     /// <summary>
-    /// タイムライン時刻に対応する素材内時刻。経過時間に速度を掛けた分だけ素材が進む。
-    /// 順再生なら InPoint + 経過時間×速度、逆再生なら InPoint + 使用範囲 − 経過時間×速度
+    /// タイムラインのフレーム位置に対応する素材内時刻（秒）。経過フレームに速度を掛けた分だけ素材が進む。
+    /// 順再生なら InPoint + 経過×速度、逆再生なら InPoint + 使用範囲 − 経過×速度
     /// （クリップ先頭では素材の末尾、クリップ末尾では素材の先頭になる）。
-    /// 経過時間は [0, Duration] に丸めるため、トランジション区間などクリップ範囲外の
-    /// 時刻でも範囲内の素材時刻を返す。
-    /// 呼び出し側でタイムライン時刻がクリップ範囲内かは別に確認すること。
+    /// 経過フレームは [0, DurationFrames] に丸めるため、トランジション区間などクリップ範囲外の
+    /// 位置でも範囲内の素材時刻を返す。
+    /// 呼び出し側でフレーム位置がクリップ範囲内かは別に確認すること。
     /// プレビュー描画・書き出し・音声バインド・可視化はすべてこの写像を通るため、
-    /// 速度変更と逆再生は両方で同じ結果になる。
+    /// 速度変更と逆再生は両方で同じ結果になる。秒への変換はこのメディア境界でのみ行う。
     /// </summary>
-    public double GetSourceTimeSeconds(double timeSeconds)
+    public double GetSourceTimeSeconds(double timelineFrame, int frameRate)
     {
-        var local = Math.Clamp(timeSeconds - StartSeconds, 0, DurationSeconds);
+        var fps = FrameTime.EffectiveFrameRate(frameRate);
+        var local = Math.Clamp(timelineFrame - StartFrame, 0, DurationFrames);
         return IsReversed
-            ? InPointSeconds + SourceDurationSeconds - local * Speed
-            : InPointSeconds + local * Speed;
+            ? GetInPointSeconds(frameRate) + GetSourceDurationSeconds(frameRate) - local * Speed / fps
+            : GetInPointSeconds(frameRate) + local * Speed / fps;
     }
 
     /// <summary>
-    /// 素材内時刻に対応するタイムライン時刻（GetSourceTimeSeconds の逆写像）。
-    /// 素材時刻は使用範囲 [InPoint, InPoint + 使用範囲] に丸めてから変換する。
+    /// 素材内時刻（秒）に対応するタイムラインフレーム（GetSourceTimeSeconds の逆写像）。
+    /// 素材時刻は使用範囲 [InPoint, InPoint + 使用範囲] に丸めてから変換し、
+    /// 結果は最も近いフレームに丸める。
     /// BPM検出の拍・無音区間など、素材側で検出した時刻をタイムラインへ写すのに使う。
     /// </summary>
-    public double GetTimelineTimeSeconds(double sourceTimeSeconds)
+    public long GetTimelineFrame(double sourceTimeSeconds, int frameRate)
     {
-        var sourceOffset = Math.Clamp(sourceTimeSeconds - InPointSeconds, 0, SourceDurationSeconds);
-        return IsReversed
-            ? StartSeconds + DurationSeconds - sourceOffset / Speed
-            : StartSeconds + sourceOffset / Speed;
+        var fps = FrameTime.EffectiveFrameRate(frameRate);
+        var sourceOffset = Math.Clamp(sourceTimeSeconds - GetInPointSeconds(frameRate), 0, GetSourceDurationSeconds(frameRate));
+        var offsetFrames = IsReversed
+            ? DurationFrames - sourceOffset * fps / Speed
+            : sourceOffset * fps / Speed;
+        return StartFrame + (long)Math.Round(offsetFrames, MidpointRounding.AwayFromZero);
     }
 
     public KeyframeTrack EnsureTrack(string parameterName)
@@ -912,10 +1057,10 @@ public sealed class Clip
         return track;
     }
 
-    public double EvaluateParameter(string parameterName, double localTimeSeconds, double defaultValue)
+    public double EvaluateParameter(string parameterName, double localFrame, double defaultValue)
     {
         var track = KeyframeTracks.FirstOrDefault(t => t.ParameterName == parameterName);
-        return track?.Evaluate(localTimeSeconds, defaultValue) ?? defaultValue;
+        return track?.Evaluate(localFrame, defaultValue) ?? defaultValue;
     }
 
     /// <summary>分割用に複製する。キーフレームは新しいIdでコピーされる。エフェクトもコピーする（エフェクトのキーフレームはクリップの KeyframeTracks にあるため、TimelineEditing の分割処理で時刻が調整される）。</summary>
@@ -933,7 +1078,7 @@ public sealed class Clip
             {
                 ParameterName = t.ParameterName,
                 Keyframes = t.Keyframes
-                    .Select(k => new Keyframe(k.TimeSeconds, k.Value, k.Interpolation))
+                    .Select(k => new Keyframe(k.TimeFrames, k.Value, k.Interpolation))
                     .ToList()
             })
             .ToList();
@@ -950,21 +1095,98 @@ public sealed class Track
     public List<Clip> Clips { get; set; } = new();
     public bool IsVisible { get; set; } = true;
     public bool IsMuted { get; set; }
+
+    /// <summary>
+    /// トラック単位エフェクト（段階D・D2）。トラック内のクリップをすべて合成した結果に
+    /// 対して一括で適用される（適用順序は常にクリップエフェクト → トラックエフェクト）。
+    /// クリップエフェクトと同じ ClipEffect / EffectDefinitions を使う。
+    /// Amount / Radius / Midtones はキーフレーム化でき（KeyframeTracks）、
+    /// 音連動バインド（AudioBindings）でも動かせる。評価はクリップ側と同じ順序
+    /// （キーフレーム → バインド合成 → 種類の範囲に丸める）で、
+    /// TimelineEvaluator.EvaluateTrackEffects が行う。
+    /// 旧プロジェクト（JSON に項目無し）は空リストとして開ける
+    /// （System.Text.Json は欠けた項目を既定値で補う）。null が入っていても
+    /// 描画側が壊れないよう、代入時に空リストへ正規化する。
+    /// </summary>
+    private List<ClipEffect> _effects = new();
+    public List<ClipEffect> Effects
+    {
+        get => _effects;
+        set => _effects = value ?? new List<ClipEffect>();
+    }
+
+    /// <summary>
+    /// トラックエフェクト用キーフレーム列。パラメータ名はクリップ側と同じ
+    /// "Effect:{種類}.Amount" / "Effect:{種類}.Radius" / "Effect:{種類}.Midtones"
+    /// （ClipEffect.KeyframeParameterName）。クリップと違い、キーフレームの位置は
+    /// クリップ相対ではなく**タイムラインの絶対フレーム**（トラックには開始位置が
+    /// 無く、プロジェクト全体に渡るため）。対象のエフェクトがトラックに無い
+    /// パラメータの列は残っても評価では無視される（クリップ側と同じ規則）。
+    /// 旧プロジェクト（JSON に項目無し）は空リストとして開ける。
+    /// </summary>
+    public List<KeyframeTrack> KeyframeTracks { get; set; } = new();
+
+    /// <summary>
+    /// トラックエフェクト用 音連動バインドの一覧。対象はエフェクトのパラメータ
+    /// （"Effect:{種類}.Amount" など）のみ。合成規則はクリップ側と同一
+    /// （AudioBinding.CombineWith：加算＝キーフレーム値＋変化分／乗算／上書きを
+    /// バインドごとに持ち、一覧の順に適用する）。
+    /// 旧プロジェクト（JSON に項目無し）は空リストとして開ける。
+    /// </summary>
+    public List<AudioBinding> AudioBindings { get; set; } = new();
+
+    /// <summary>パラメータ名のキーフレーム列を取得する（無ければ作る）。クリップ側の Clip.EnsureTrack と同じ役割。</summary>
+    public KeyframeTrack EnsureKeyframeTrack(string parameterName)
+    {
+        var track = KeyframeTracks.FirstOrDefault(t => t.ParameterName == parameterName);
+        if (track is null)
+        {
+            track = new KeyframeTrack { ParameterName = parameterName };
+            KeyframeTracks.Add(track);
+        }
+        return track;
+    }
+
+    /// <summary>タイムライン絶対フレームにおけるパラメータのキーフレーム評価値（列が無ければ defaultValue）。</summary>
+    public double EvaluateParameter(string parameterName, double timelineFrame, double defaultValue)
+    {
+        var track = KeyframeTracks.FirstOrDefault(t => t.ParameterName == parameterName);
+        return track?.Evaluate(timelineFrame, defaultValue) ?? defaultValue;
+    }
+
+    /// <summary>トラックを複製する（エフェクト・キーフレーム・バインドもコピーする）。</summary>
+    public Track Clone()
+    {
+        var copy = (Track)MemberwiseClone();
+        copy.Clips = Clips.Select(c => c.Clone()).ToList();
+        copy.Effects = Effects.Select(e => e.Clone()).ToList();
+        copy.AudioBindings = AudioBindings.Select(b => b.Clone()).ToList();
+        copy.KeyframeTracks = KeyframeTracks
+            .Select(t => new KeyframeTrack
+            {
+                ParameterName = t.ParameterName,
+                Keyframes = t.Keyframes
+                    .Select(k => new Keyframe(k.TimeFrames, k.Value, k.Interpolation))
+                    .ToList()
+            })
+            .ToList();
+        return copy;
+    }
 }
 
 /// <summary>
-/// タイムライン上の目印。時刻（秒）と名前を持つ。MV作業で曲の区切り
+/// タイムライン上の目印。フレーム位置と名前を持つ。MV作業で曲の区切り
 /// （サビ・ドロップなど）に印を付ける。名前付きであることが用途の要点。
 /// </summary>
 public sealed class Marker
 {
-    private double _timeSeconds;
+    private long _frame;
 
-    /// <summary>タイムライン上の時刻（秒）。非有限値は 0 に戻す（並べ替えが NaN で壊れないように）。</summary>
-    public double TimeSeconds
+    /// <summary>タイムライン上のフレーム位置。負値は 0 に戻す。</summary>
+    public long Frame
     {
-        get => _timeSeconds;
-        set => _timeSeconds = double.IsFinite(value) ? value : 0;
+        get => _frame;
+        set => _frame = Math.Max(0, value);
     }
 
     /// <summary>マーカーの名前（例：「サビ」「ドロップ」）。</summary>
@@ -974,13 +1196,78 @@ public sealed class Marker
 }
 
 /// <summary>
+/// 素材プールの保存用項目1件（段階C・C3）。プロジェクトに保存し、開き直したときに
+/// 素材プールを再構築するための最小限＋表示に必要な情報を持つ。
+/// プローブ済み情報（長さ・解像度・コーデック等）を一緒に保存するのは、開くときに
+/// 再プローブしなくて済むようにするためと、実ファイルが見つからない素材でも
+/// プールに「見つからない」表示で残せるようにするため。
+/// メモリ上では常に絶対パスで持つ。プロジェクトファイルへの保存時だけ、
+/// プロジェクトフォルダ以下にある素材は相対パスで書かれ、読み込み時に絶対パスへ
+/// 戻される（LUT パスと同じ扱い。ProjectStore.Save / Load）。
+/// </summary>
+public sealed class MediaPoolItem
+{
+    /// <summary>素材ファイルへのパス。</summary>
+    public string SourcePath { get; set; } = string.Empty;
+
+    /// <summary>素材の長さ（プローブ結果）。</summary>
+    public TimeSpan Duration { get; set; }
+
+    /// <summary>映像の幅（px。音声のみの素材は 0）。</summary>
+    public int Width { get; set; }
+
+    /// <summary>映像の高さ（px。音声のみの素材は 0）。</summary>
+    public int Height { get; set; }
+
+    /// <summary>平均フレームレート（MediaInfo.FrameRate と同じ）。</summary>
+    public double FrameRate { get; set; }
+
+    /// <summary>映像を持つか。</summary>
+    public bool HasVideo { get; set; }
+
+    /// <summary>音声を持つか。</summary>
+    public bool HasAudio { get; set; }
+
+    /// <summary>映像コーデック名（無ければ null）。</summary>
+    public string? VideoCodec { get; set; }
+
+    /// <summary>音声コーデック名（無ければ null）。</summary>
+    public string? AudioCodec { get; set; }
+
+    /// <summary>可変フレームレート素材か（MediaInfo.IsVariableFrameRate と同じ）。</summary>
+    public bool IsVariableFrameRate { get; set; }
+
+    /// <summary>プローブ結果（MediaInfo）へ戻す。</summary>
+    public MediaInfo ToMediaInfo()
+        => new(SourcePath, Duration, Width, Height, FrameRate,
+            HasVideo, HasAudio, VideoCodec, AudioCodec, IsVariableFrameRate);
+
+    /// <summary>プローブ結果（MediaInfo）から保存用項目を作る。</summary>
+    public static MediaPoolItem FromMediaInfo(MediaInfo info) => new()
+    {
+        SourcePath = info.Path,
+        Duration = info.Duration,
+        Width = info.Width,
+        Height = info.Height,
+        FrameRate = info.FrameRate,
+        HasVideo = info.HasVideo,
+        HasAudio = info.HasAudio,
+        VideoCodec = info.VideoCodec,
+        AudioCodec = info.AudioCodec,
+        IsVariableFrameRate = info.IsVariableFrameRate
+    };
+
+    public MediaPoolItem Clone() => (MediaPoolItem)MemberwiseClone();
+}
+
+/// <summary>
 /// プロジェクト全体。設計プラン 5章のデータモデル。
 /// 素材はプロジェクトファイルに含めず、パス参照のみとする。
 /// </summary>
 public sealed class EditorProject
 {
-    /// <summary>プロジェクトファイル形式の版。読み込み時に移行判定に使う。</summary>
-    public const int CurrentVersion = 1;
+    /// <summary>プロジェクトファイル形式の版。読み込み時に移行判定に使う。v2 で位置モデルを秒からフレームへ移行した。</summary>
+    public const int CurrentVersion = 2;
 
     public int Version { get; set; } = CurrentVersion;
 
@@ -1002,9 +1289,9 @@ public sealed class EditorProject
     public int FrameRate { get; set; } = 30;
 
     private double _bpm = 120.0;
-    private double _exportInSeconds;
-    private double _exportOutSeconds;
-    private double _beatOffsetSeconds;
+    private long _exportInFrame;
+    private long _exportOutFrame;
+    private long _beatOffsetFrames;
 
     /// <summary>BPM（手動設定。既定120）。拍グリッドの基準になる。非有限値は既定値に戻す（拍グリッド計算 BeatGridCalculator は非有限の BPM で例外になるため）。</summary>
     public double Bpm
@@ -1013,51 +1300,117 @@ public sealed class EditorProject
         set => _bpm = double.IsFinite(value) ? value : 120.0;
     }
 
-    /// <summary>書き出し範囲の開始（秒）。0 は先頭。非有限値は 0 に戻す。</summary>
-    public double ExportInSeconds
+    /// <summary>書き出し範囲の開始フレーム。0 は先頭。負値は 0 に戻す。</summary>
+    public long ExportInFrame
     {
-        get => _exportInSeconds;
-        set => _exportInSeconds = double.IsFinite(value) ? value : 0;
+        get => _exportInFrame;
+        set => _exportInFrame = Math.Max(0, value);
     }
 
-    /// <summary>書き出し範囲の終了（秒）。0 または開始以下は末尾まで。非有限値は 0（末尾まで）に戻す。</summary>
-    public double ExportOutSeconds
+    /// <summary>書き出し範囲の終了フレーム（排他）。0 または開始以下は末尾まで。負値は 0（末尾まで）に戻す。</summary>
+    public long ExportOutFrame
     {
-        get => _exportOutSeconds;
-        set => _exportOutSeconds = double.IsFinite(value) ? value : 0;
+        get => _exportOutFrame;
+        set => _exportOutFrame = Math.Max(0, value);
     }
 
-    /// <summary>書き出し範囲の開始（0〜全体の長さに丸める）。</summary>
-    public double EffectiveExportInSeconds => Math.Clamp(ExportInSeconds, 0, DurationSeconds);
+    /// <summary>書き出し範囲の開始フレーム（0〜全体の長さに丸める）。</summary>
+    public long EffectiveExportInFrame => Math.Clamp(ExportInFrame, 0, DurationFrames);
 
-    /// <summary>書き出し範囲の終了（0・開始以下なら末尾）。</summary>
-    public double EffectiveExportOutSeconds
+    /// <summary>書き出し範囲の終了フレーム（0・開始以下なら末尾）。</summary>
+    public long EffectiveExportOutFrame
     {
         get
         {
-            var end = ExportOutSeconds > EffectiveExportInSeconds ? ExportOutSeconds : DurationSeconds;
-            return Math.Clamp(end, EffectiveExportInSeconds, DurationSeconds);
+            var end = ExportOutFrame > EffectiveExportInFrame ? ExportOutFrame : DurationFrames;
+            return Math.Clamp(end, EffectiveExportInFrame, DurationFrames);
         }
     }
 
-    /// <summary>最初の拍の時刻（秒）。BPMと合わせて拍位置を決める。非有限値は 0 に戻す。</summary>
-    public double BeatOffsetSeconds
+    /// <summary>最初の拍のフレーム位置。BPMと合わせて拍位置を決める（拍はフレームから導出する）。負値は 0 に戻す。</summary>
+    public long BeatOffsetFrames
     {
-        get => _beatOffsetSeconds;
-        set => _beatOffsetSeconds = double.IsFinite(value) ? value : 0;
+        get => _beatOffsetFrames;
+        set => _beatOffsetFrames = Math.Max(0, value);
     }
 
     public GridMode GridMode { get; set; } = GridMode.Frame;
 
     public List<Track> Tracks { get; set; } = new();
 
+    private List<MediaPoolItem> _mediaPool = new();
+
+    /// <summary>
+    /// 素材プール（段階C・C3）。アプリの素材プール（MediaItems）の永続化先で、
+    /// プロジェクトを開き直したときにプールを再構築するために保存する。
+    /// タイムラインのクリップとは独立（プールにあっても配置されていない素材も残る）。
+    /// 不変条件：同じパス（大文字・小文字を区別しない）の項目は1つだけ。
+    /// 代入時は重複を取り除いて正規化する（JSON 読み込みでも同じ規則になる）。
+    /// 旧プロジェクト（JSON に項目無し）は空プールとして開ける
+    /// （欠けた項目は既定値で補われる）。JSON に null が入っていても空にする。
+    /// テンプレートには含めない（TemplateStore が保存時に除き、読み込み時にも除く）。
+    /// </summary>
+    public List<MediaPoolItem> MediaPool
+    {
+        get => _mediaPool;
+        set => _mediaPool = DeduplicateMediaPool(value);
+    }
+
+    /// <summary>
+    /// 素材プールを丸ごと差し替える（アプリ側がプールの内容を保存用項目へ写すときに使う）。
+    /// 空パスは捨て、同じパスの重複は「位置は最初のもの、内容は後のもの」を残す
+    /// （再プローブした新しい情報で古い項目が更新され、並び順は変わらない）。
+    /// 項目は複製して持つ（呼び出し側の項目を後から変えてもプロジェクトは変わらない）。
+    /// </summary>
+    public void ReplaceMediaPool(IEnumerable<MediaPoolItem> items)
+    {
+        var result = new List<MediaPoolItem>();
+        var indexByPath = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.SourcePath))
+                continue;
+            var copy = item.Clone();
+            if (indexByPath.TryGetValue(copy.SourcePath, out var index))
+                result[index] = copy;
+            else
+            {
+                indexByPath[copy.SourcePath] = result.Count;
+                result.Add(copy);
+            }
+        }
+        _mediaPool = result;
+    }
+
+    /// <summary>プールの重複を取り除く（代入時の正規化。規則は ReplaceMediaPool と同じ）。</summary>
+    private static List<MediaPoolItem> DeduplicateMediaPool(List<MediaPoolItem>? items)
+    {
+        var result = new List<MediaPoolItem>();
+        if (items is null)
+            return result;
+        var indexByPath = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.SourcePath))
+                continue;
+            if (indexByPath.TryGetValue(item.SourcePath, out var index))
+                result[index] = item;
+            else
+            {
+                indexByPath[item.SourcePath] = result.Count;
+                result.Add(item);
+            }
+        }
+        return result;
+    }
+
     private List<Marker> _markers = new();
 
     /// <summary>
-    /// タイムライン上のマーカー一覧（常に時刻の昇順）。MV作業で曲の区切り
+    /// タイムライン上のマーカー一覧（常にフレームの昇順）。MV作業で曲の区切り
     /// （サビ・ドロップなど）に印を付ける。
-    /// 不変条件：マーカーは常に時刻の昇順に保つ。追加は AddMarker（挿入位置を維持）、
-    /// 削除は RemoveMarker、時刻の直接書き換えの後は SortMarkers を呼ぶ。
+    /// 不変条件：マーカーは常にフレームの昇順に保つ。追加は AddMarker（挿入位置を維持）、
+    /// 削除は RemoveMarker、位置の直接書き換えの後は SortMarkers を呼ぶ。
     /// 代入（JSON読み込みなど）の際は並べ替えで正規化する。
     /// 旧プロジェクト（Markers フィールド無し）は空リストとして開ける
     /// （欠けた項目は既定値で補われる）。JSON に null が入っていても空にする。
@@ -1065,22 +1418,22 @@ public sealed class EditorProject
     public List<Marker> Markers
     {
         get => _markers;
-        set => _markers = (value ?? new List<Marker>()).OrderBy(m => m.TimeSeconds).ToList();
+        set => _markers = (value ?? new List<Marker>()).OrderBy(m => m.Frame).ToList();
     }
 
     /// <summary>
-    /// マーカーを時刻順の正しい位置に挿入する（安定：同じ時刻があればその後ろに入れる）。
-    /// 負の時刻は 0 に丸める。
+    /// マーカーをフレーム順の正しい位置に挿入する（安定：同じフレームがあればその後ろに入れる）。
+    /// 負のフレームは 0 に丸める。
     /// </summary>
-    public Marker AddMarker(double timeSeconds, string name)
+    public Marker AddMarker(long frame, string name)
     {
-        var marker = new Marker { TimeSeconds = Math.Max(0, timeSeconds), Name = name ?? string.Empty };
+        var marker = new Marker { Frame = Math.Max(0, frame), Name = name ?? string.Empty };
         var lo = 0;
         var hi = _markers.Count;
         while (lo < hi)
         {
             var mid = (lo + hi) / 2;
-            if (_markers[mid].TimeSeconds <= marker.TimeSeconds)
+            if (_markers[mid].Frame <= marker.Frame)
                 lo = mid + 1;
             else
                 hi = mid;
@@ -1093,29 +1446,29 @@ public sealed class EditorProject
     public bool RemoveMarker(Marker marker) => _markers.Remove(marker);
 
     /// <summary>
-    /// マーカー列を時刻順に並べ替える（安定ソート）。マーカーの時刻を
+    /// マーカー列をフレーム順に並べ替える（安定ソート）。マーカーの位置を
     /// 直接書き換えた後など、順序が崩れたときに呼ぶ。
     /// </summary>
     public void SortMarkers()
     {
         if (_markers.Count < 2)
             return;
-        var sorted = _markers.OrderBy(m => m.TimeSeconds).ToList();
+        var sorted = _markers.OrderBy(m => m.Frame).ToList();
         _markers.Clear();
         _markers.AddRange(sorted);
     }
 
-    /// <summary>指定時刻より後ろにある最初のマーカー。無ければ null（ちょうど同じ時刻のマーカーは「次」には含めない）。</summary>
-    public Marker? NextMarkerAfter(double timeSeconds)
-        => _markers.FirstOrDefault(m => m.TimeSeconds > timeSeconds + 1e-6);
+    /// <summary>指定フレームより後ろにある最初のマーカー。無ければ null（ちょうど同じフレームのマーカーは「次」には含めない）。</summary>
+    public Marker? NextMarkerAfter(long frame)
+        => _markers.FirstOrDefault(m => m.Frame > frame);
 
-    /// <summary>指定時刻より前にある最後のマーカー。無ければ null（ちょうど同じ時刻のマーカーは「前」には含めない）。</summary>
-    public Marker? PreviousMarkerBefore(double timeSeconds)
-        => _markers.LastOrDefault(m => m.TimeSeconds < timeSeconds - 1e-6);
+    /// <summary>指定フレームより前にある最後のマーカー。無ければ null（ちょうど同じフレームのマーカーは「前」には含めない）。</summary>
+    public Marker? PreviousMarkerBefore(long frame)
+        => _markers.LastOrDefault(m => m.Frame < frame);
 
-    /// <summary>全トラックの末尾までの長さ（秒）。トラックが無ければ0。</summary>
-    public double DurationSeconds
-        => Tracks.SelectMany(t => t.Clips).Select(c => c.EndSeconds).DefaultIfEmpty(0).Max();
+    /// <summary>全トラックの末尾までの長さ（フレーム数）。トラックが無ければ0。</summary>
+    public long DurationFrames
+        => Tracks.SelectMany(t => t.Clips).Select(c => c.EndFrame).DefaultIfEmpty(0).Max();
 
     public Track AddTrack(TrackKind kind, string name)
     {

@@ -13,7 +13,7 @@
     <TextBlock Text="1クリップの長さ（秒）" Foreground="{StaticResource AppForeground}" />
     <TextBox x:Name="DurationBox" Margin="0,0,0,8" />
     <CheckBox x:Name="SkipEmptyCheck" Content="空行をスキップする" IsChecked="True" Margin="0,0,0,8" />
-    <TextBlock Text="1行を1つのテキストクリップにします。間隔は次のクリップの開始までの秒数です（長さより短いとクリップが重なります）。既存のテキストクリップと同じフォント・サイズ・色で配置されます。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,0,0,12" />
+    <TextBlock x:Name="NoteText" Text="1行を1つのテキストクリップにします。間隔は次のクリップの開始までの秒数です（長さより短いとクリップが重なります）。既存のテキストクリップと同じフォント・サイズ・色で配置されます。" FontSize="11" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" Margin="0,0,0,12" />
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
       <Button Content="流し込む" Click="OkButton_Click" Margin="0,0,8,0" IsDefault="True" />
       <Button Content="キャンセル" Click="CancelButton_Click" IsCancel="True" />

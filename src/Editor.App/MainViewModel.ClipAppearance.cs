@@ -16,6 +16,21 @@ namespace Editor.App;
 
 public sealed partial class MainViewModel
 {
+    /// <summary>選択中クリップが単色背景クリップのときの塗り色（"#AARRGGBB"）。離散的な変更なので、代入前にアンドゥ用スナップショットを取る。</summary>
+    public string SelectedClipFillColorHex
+    {
+        get => SelectedClip?.FillColorHex ?? "#FF000000";
+        set
+        {
+            if (SelectedClip is null || SelectedClip.FillColorHex == value)
+                return;
+            BeginEdit();
+            SelectedClip.FillColorHex = value;
+            OnPropertyChanged();
+            NotifyTimelineChanged();
+        }
+    }
+
     /// <summary>選択中クリップのブレンドモード。未選択時は通常。</summary>
     public BlendMode SelectedClipBlendMode
     {
@@ -73,18 +88,19 @@ public sealed partial class MainViewModel
         }
     }
 
-    /// <summary>選択中クリップの開始側トランジションの長さ（秒）。0.05〜60 に丸める。</summary>
-    public double SelectedClipTransitionDurationSeconds
+    /// <summary>選択中クリップの開始側トランジションの長さ（フレーム）。1〜60秒分に丸める。</summary>
+    public long SelectedClipTransitionDurationFrames
     {
-        get => SelectedClip?.TransitionDurationSeconds ?? 1.0;
+        get => SelectedClip?.TransitionDurationFrames ?? 30;
         set
         {
             if (SelectedClip is null)
                 return;
-            var clamped = Math.Clamp(value, 0.05, 60.0);
-            if (Math.Abs(SelectedClip.TransitionDurationSeconds - clamped) < 1e-9)
+            var maxFrames = 60L * FrameTime.EffectiveFrameRate(Project.FrameRate);
+            var clamped = Math.Clamp(value, 1, maxFrames);
+            if (SelectedClip.TransitionDurationFrames == clamped)
                 return;
-            SelectedClip.TransitionDurationSeconds = clamped;
+            SelectedClip.TransitionDurationFrames = clamped;
             OnPropertyChanged();
             OnPropertyChanged(nameof(TransitionHint));
             NotifyTimelineChanged();
@@ -106,7 +122,7 @@ public sealed partial class MainViewModel
             var prev = FindPreviousAdjacentClip(clip);
             if (prev is null)
                 return "前のクリップと隣り合っていないため、適用されません。";
-            return $"前のクリップ「{prev.Name}」との境界で {clip.TransitionDurationSeconds:F1} 秒のディゾルブ。";
+            return $"前のクリップ「{prev.Name}」との境界で {clip.TransitionDurationFrames} フレームのディゾルブ。";
         }
     }
 
@@ -115,12 +131,12 @@ public sealed partial class MainViewModel
     {
         foreach (var track in Project.Tracks)
         {
-            var clips = track.Clips.OrderBy(c => c.StartSeconds).ToList();
+            var clips = track.Clips.OrderBy(c => c.StartFrame).ToList();
             var index = clips.IndexOf(clip);
             if (index > 0)
             {
                 var prev = clips[index - 1];
-                if (Math.Abs(prev.EndSeconds - clip.StartSeconds) < 1e-6)
+                if (prev.EndFrame == clip.StartFrame)
                     return prev;
             }
         }

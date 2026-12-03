@@ -37,8 +37,8 @@ public sealed class TextEffectsRenderTests
         var clip = new Clip
         {
             Kind = ClipKind.Text,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             Text = text,
             FontFamily = string.Empty,
             FontSize = fontSize,
@@ -55,7 +55,7 @@ public sealed class TextEffectsRenderTests
         var project = new EditorProject { Width = Width, Height = Height, FrameRate = 30 };
         project.Tracks.Add(new Track { Clips = { clip } });
         renderer ??= new TimelineFrameRenderer(new WhiteFrameSource());
-        return await renderer.RenderFrameAsync(project, timeSeconds, Width, Height);
+        return await renderer.RenderFrameAsync(project, timeSeconds * 30, Width, Height);
     }
 
     /// <summary>下に白い映像クリップ、上にテキストクリップを重ねて描く（万華鏡の透明背景用）。</summary>
@@ -65,14 +65,14 @@ public sealed class TextEffectsRenderTests
         var video = new Clip
         {
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             SourcePath = "white"
         };
         project.Tracks.Add(new Track { Clips = { video } });
         project.Tracks.Add(new Track { Clips = { textClip } });
         var renderer = new TimelineFrameRenderer(new WhiteFrameSource());
-        return await renderer.RenderFrameAsync(project, timeSeconds, Width, Height);
+        return await renderer.RenderFrameAsync(project, timeSeconds * 30, Width, Height);
     }
 
     /// <summary>2枚のビットマップが全画素一致すること。</summary>
@@ -423,8 +423,8 @@ public sealed class TextEffectsRenderTests
     {
         var clip = MakeTextClip(new ClipEffect { Kind = EffectKind.Blur, Amount = 0 });
         var track = clip.EnsureTrack(ClipEffect.KeyframeParameterName(EffectKind.Blur, isAmount: true));
-        track.Keyframes.Add(new Keyframe(0.0, 0.0));
-        track.Keyframes.Add(new Keyframe(1.0, 30.0));
+        track.Keyframes.Add(new Keyframe(0, 0.0));
+        track.Keyframes.Add(new Keyframe(30, 30.0));
 
         using var plain = await RenderTextAsync(MakeTextClip());
         using var atStart = await RenderTextAsync(clip, 0.0);
@@ -446,13 +446,13 @@ public sealed class TextEffectsRenderTests
     {
         var clip = MakeTextClip(new ClipEffect { Kind = EffectKind.Echo, Amount = 0.6, Radius = 4 });
         var track = clip.EnsureTrack("Scale");
-        track.Keyframes.Add(new Keyframe(0.0, 2.0));
-        track.Keyframes.Add(new Keyframe(1.0, 1.0));
+        track.Keyframes.Add(new Keyframe(0, 2.0));
+        track.Keyframes.Add(new Keyframe(30, 1.0));
 
         var shrinkingPlain = MakeTextClip();
         var plainTrack = shrinkingPlain.EnsureTrack("Scale");
-        plainTrack.Keyframes.Add(new Keyframe(0.0, 2.0));
-        plainTrack.Keyframes.Add(new Keyframe(1.0, 1.0));
+        plainTrack.Keyframes.Add(new Keyframe(0, 2.0));
+        plainTrack.Keyframes.Add(new Keyframe(30, 1.0));
 
         var renderer = new TimelineFrameRenderer(new WhiteFrameSource());
         using var noEcho = await RenderTextAsync(shrinkingPlain, 0.5);

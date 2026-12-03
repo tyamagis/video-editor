@@ -17,8 +17,8 @@ public sealed class ProjectStoreTests
         {
             Name = "クリップ1",
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 5
+            StartFrame = 0,
+            DurationFrames = 150
         });
         return project;
     }
@@ -77,7 +77,7 @@ public sealed class ProjectStoreTests
         var json = ProjectStore.Serialize(project);
 
         Assert.Equal(0, project.Version); // 呼び出し元のプロジェクトは変わらない。
-        Assert.Contains("\"Version\": 1", json); // JSON には現行版が書かれる。
+        Assert.Contains($"\"Version\": {EditorProject.CurrentVersion}", json); // JSON には現行版が書かれる。
     }
 
     [Fact]

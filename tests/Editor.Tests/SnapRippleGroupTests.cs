@@ -9,94 +9,94 @@ namespace Editor.Tests;
 
 public sealed class SnapRippleGroupTests
 {
-    private static Clip MakeClip(string name, double start, double duration)
-        => new() { Name = name, Kind = ClipKind.Video, StartSeconds = start, DurationSeconds = duration };
+    private static Clip MakeClip(string name, long startFrame, long durationFrames)
+        => new() { Name = name, Kind = ClipKind.Video, StartFrame = startFrame, DurationFrames = durationFrames };
 
-    /// <summary>トラック1（A:2-6, B:10-14）とトラック2（C:4-8）、マーカー 7.5、を持つプロジェクト。</summary>
+    /// <summary>トラック1（A:60-180, B:300-420）とトラック2（C:120-240）、マーカー 225 フレーム（30fps・秒×30）を持つプロジェクト。</summary>
     private static (EditorProject Project, Clip A, Clip B, Clip C) Sample()
     {
         var project = new EditorProject();
         var t1 = project.AddTrack(TrackKind.Video, "ビデオ 1");
         var t2 = project.AddTrack(TrackKind.Audio, "オーディオ 1");
-        var a = MakeClip("A", 2, 4);
-        var b = MakeClip("B", 10, 4);
-        var c = MakeClip("C", 4, 4);
+        var a = MakeClip("A", 60, 120);
+        var b = MakeClip("B", 300, 120);
+        var c = MakeClip("C", 120, 120);
         c.Kind = ClipKind.Audio;
         t1.Clips.Add(a);
         t1.Clips.Add(b);
         t2.Clips.Add(c);
-        project.AddMarker(7.5, "サビ");
+        project.AddMarker(225, "サビ");
         return (project, a, b, c);
     }
 
     // ---- スナップ候補 ----
 
     [Fact]
-    public void CollectSnapTimes_IncludesZeroMarkersPlayheadAndClipEdges()
+    public void CollectSnapPoints_IncludesZeroMarkersPlayheadAndClipEdges()
     {
         var (project, a, _, _) = Sample();
-        var times = SnapCalculator.CollectSnapTimes(project, excludedClips: new[] { a }, playheadSeconds: 3.25);
-        Assert.Equal(new[] { 0.0, 3.25, 4.0, 7.5, 8.0, 10.0, 14.0 }, times);
+        var times = SnapCalculator.CollectSnapPoints(project, excludedClips: new[] { a }, playheadFrame: 97.5); // 再生ヘッド 3.25秒＝97.5フレーム
+        Assert.Equal(new[] { 0.0, 97.5, 120.0, 225.0, 240.0, 300.0, 420.0 }, times);
     }
 
     [Fact]
-    public void CollectSnapTimes_ExcludesAllGivenClips_AndPlayheadWhenNull()
+    public void CollectSnapPoints_ExcludesAllGivenClips_AndPlayheadWhenNull()
     {
         var (project, a, b, c) = Sample();
-        var times = SnapCalculator.CollectSnapTimes(project, new[] { a, b, c });
-        Assert.Equal(new[] { 0.0, 7.5 }, times); // 先頭とマーカーだけが残る。
+        var times = SnapCalculator.CollectSnapPoints(project, new[] { a, b, c });
+        Assert.Equal(new[] { 0.0, 225.0 }, times); // 先頭とマーカーだけが残る。
     }
 
     [Fact]
     public void SnapToNearest_WithinTolerance_ReturnsNearest()
     {
-        var candidates = new List<double> { 0, 4, 7.5, 10 };
-        Assert.Equal(7.5, SnapCalculator.SnapToNearest(7.44, candidates, 0.1));
-        Assert.Equal(4.0, SnapCalculator.SnapToNearest(4.09, candidates, 0.1));
+        var candidates = new List<double> { 0, 120, 225, 300 };
+        Assert.Equal(225.0, SnapCalculator.SnapToNearest(223.2, candidates, 3));
+        Assert.Equal(120.0, SnapCalculator.SnapToNearest(122.7, candidates, 3));
     }
 
     [Fact]
     public void SnapToNearest_OutsideToleranceOrEmpty_ReturnsNull()
     {
-        var candidates = new List<double> { 0, 4 };
-        Assert.Null(SnapCalculator.SnapToNearest(2.0, candidates, 0.1));
-        Assert.Null(SnapCalculator.SnapToNearest(0.0, Array.Empty<double>(), 0.1));
+        var candidates = new List<double> { 0, 120 };
+        Assert.Null(SnapCalculator.SnapToNearest(60.0, candidates, 3));
+        Assert.Null(SnapCalculator.SnapToNearest(0.0, Array.Empty<double>(), 3));
     }
 
     [Fact]
     public void SnapMoveStart_SnapsByStartEdge()
     {
-        var candidates = new List<double> { 0, 10 };
-        // 開始 10.05（長さ4）→ 開始端で 10 に吸着。
-        Assert.Equal(10.0, SnapCalculator.SnapMoveStart(10.05, 4, candidates, 0.1), 9);
+        var candidates = new List<double> { 0, 300 };
+        // 開始 301.5（長さ120）→ 開始端で 300 に吸着。
+        Assert.Equal(300.0, SnapCalculator.SnapMoveStart(301.5, 120, candidates, 3), 9);
     }
 
     [Fact]
     public void SnapMoveStart_SnapsByEndEdgeWhenCloser()
     {
-        var candidates = new List<double> { 0, 10 };
-        // 開始 6.04・長さ4 → 終了 10.04 が終了端候補10に近いので開始は 6 になる。
-        Assert.Equal(6.0, SnapCalculator.SnapMoveStart(6.04, 4, candidates, 0.1), 9);
+        var candidates = new List<double> { 0, 300 };
+        // 開始 181.2・長さ120 → 終了 301.2 が終了端候補300に近いので開始は 180 になる。
+        Assert.Equal(180.0, SnapCalculator.SnapMoveStart(181.2, 120, candidates, 3), 9);
     }
 
     [Fact]
     public void SnapMoveStart_NoCandidateInRange_KeepsRequestedAndClampsToZero()
     {
-        var candidates = new List<double> { 10 };
-        Assert.Equal(3.0, SnapCalculator.SnapMoveStart(3.0, 4, candidates, 0.1), 9);
-        Assert.Equal(0.0, SnapCalculator.SnapMoveStart(-2.0, 4, candidates, 0.1), 9);
+        var candidates = new List<double> { 300 };
+        Assert.Equal(90.0, SnapCalculator.SnapMoveStart(90, 120, candidates, 3), 9);
+        Assert.Equal(0.0, SnapCalculator.SnapMoveStart(-60, 120, candidates, 3), 9);
     }
 
     [Fact]
-    public void WithNearbyBeatTimes_AddsOnlyBeatsNearTarget()
+    public void WithNearbyBeatPoints_AddsOnlyBeatsNearTarget()
     {
-        var candidates = new List<double> { 0, 10 };
-        var beats = BeatGridCalculator.GetBeatTimes(120, 0, 20); // 0.5秒刻み
-        var merged = SnapCalculator.WithNearbyBeatTimes(candidates, beats, nearTimeSeconds: 5.03, toleranceSeconds: 0.1);
-        Assert.Contains(5.0, merged);
-        Assert.DoesNotContain(3.0, merged);
+        var candidates = new List<double> { 0, 300 };
+        var beats = BeatGridFrames.GetBeatFrames(120, 0, 600, 30); // 15フレーム刻み（0.5秒 @30fps）
+        var merged = SnapCalculator.WithNearbyBeatPoints(candidates, beats, nearFrame: 150.9, toleranceFrames: 3);
+        Assert.Contains(150.0, merged);
+        Assert.DoesNotContain(90.0, merged);
         // 近くの拍へ吸着できる。
-        Assert.Equal(5.0, SnapCalculator.SnapToNearest(5.03, merged, 0.1));
+        Assert.Equal(150.0, SnapCalculator.SnapToNearest(150.9, merged, 3));
     }
 
     // ---- リップル削除 ----
@@ -107,21 +107,21 @@ public sealed class SnapRippleGroupTests
         var (project, a, b, c) = Sample();
         TimelineEditor.RippleDeleteClip(project, a, RippleScope.SameTrack);
         Assert.DoesNotContain(a, project.Tracks[0].Clips);
-        Assert.Equal(6.0, b.StartSeconds, 9); // 10 - 4
-        Assert.Equal(4.0, c.StartSeconds, 9); // 他トラックは動かない。
-        Assert.Equal(7.5, project.Markers[0].TimeSeconds, 9); // マーカーは動かさない（設計規則）。
+        Assert.Equal(180, b.StartFrame); // 300 - 120
+        Assert.Equal(120, c.StartFrame); // 他トラックは動かない。
+        Assert.Equal(225, project.Markers[0].Frame); // マーカーは動かさない（設計規則）。
     }
 
     [Fact]
     public void RippleDelete_AllTracks_ShiftsFollowersOnAllTracks()
     {
         var (project, a, b, c) = Sample();
-        var d = MakeClip("D", 9, 2);
+        var d = MakeClip("D", 270, 60);
         project.Tracks[1].Clips.Add(d);
         TimelineEditor.RippleDeleteClip(project, a, RippleScope.AllTracks);
-        Assert.Equal(6.0, b.StartSeconds, 9);
-        Assert.Equal(5.0, d.StartSeconds, 9); // 9 - 4（削除クリップ終了 6 以降に始まる）
-        Assert.Equal(4.0, c.StartSeconds, 9); // 終了位置より前に始まるクリップは動かない。
+        Assert.Equal(180, b.StartFrame);
+        Assert.Equal(150, d.StartFrame); // 270 - 120（削除クリップ終了 180 以降に始まる）
+        Assert.Equal(120, c.StartFrame); // 終了位置より前に始まるクリップは動かない。
     }
 
     [Fact]
@@ -129,15 +129,15 @@ public sealed class SnapRippleGroupTests
     {
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Video, "V");
-        var a = MakeClip("A", 0, 10);
-        var overlap = MakeClip("X", 5, 10); // A の内側から始まる。
-        var after = MakeClip("B", 10, 5);
+        var a = MakeClip("A", 0, 300);
+        var overlap = MakeClip("X", 150, 300); // A の内側から始まる。
+        var after = MakeClip("B", 300, 150);
         track.Clips.Add(a);
         track.Clips.Add(overlap);
         track.Clips.Add(after);
         TimelineEditor.RippleDeleteClip(track, a);
-        Assert.Equal(5.0, overlap.StartSeconds, 9);
-        Assert.Equal(0.0, after.StartSeconds, 9); // 10 - 10
+        Assert.Equal(150, overlap.StartFrame);
+        Assert.Equal(0, after.StartFrame); // 300 - 300
     }
 
     // ---- リップルトリミング・移動 ----
@@ -146,9 +146,9 @@ public sealed class SnapRippleGroupTests
     public void RippleTrimEnd_Shorten_PullsFollowers()
     {
         var (project, a, b, _) = Sample();
-        TimelineEditor.RippleTrimClipEnd(project.Tracks[0], a, 4.0); // 6→4、delta -2
-        Assert.Equal(4.0, a.EndSeconds, 9);
-        Assert.Equal(8.0, b.StartSeconds, 9);
+        TimelineEditor.RippleTrimClipEnd(project.Tracks[0], a, 120); // 180→120、delta -60
+        Assert.Equal(120, a.EndFrame);
+        Assert.Equal(240, b.StartFrame);
     }
 
     [Fact]
@@ -159,72 +159,72 @@ public sealed class SnapRippleGroupTests
         // 「短くした分を戻す」動きは UI 側で実質的に効く）。
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Video, "V");
-        var a = MakeClip("A", 0, 4);
-        var b = MakeClip("B", 4, 4);
+        var a = MakeClip("A", 0, 120);
+        var b = MakeClip("B", 120, 120);
         track.Clips.Add(a);
         track.Clips.Add(b);
-        Assert.Throws<ArgumentOutOfRangeException>(() => TimelineEditor.RippleTrimClipEnd(track, a, 5.0));
-        Assert.Equal(4.0, a.EndSeconds, 9);
-        Assert.Equal(4.0, b.StartSeconds, 9);
+        Assert.Throws<ArgumentOutOfRangeException>(() => TimelineEditor.RippleTrimClipEnd(track, a, 150));
+        Assert.Equal(120, a.EndFrame);
+        Assert.Equal(120, b.StartFrame);
     }
 
     [Fact]
     public void RippleTrimEnd_PositiveDeltaFromRestoredOrigin_PushesFollowers()
     {
-        // UIドラッグの流れの再現：原点（0-6、後続は6）から短縮状態（0-3、後続は3）を経て、
-        // 原点へ戻してから 5 へ適用すると delta は +2 となり後続も 3→5 へ戻る方向に動く。
+        // UIドラッグの流れの再現：原点（0-180、後続は180）から短縮状態（0-90、後続は90）を経て、
+        // 原点へ戻してから 150 へ適用すると delta は +60 となり後続も 90→150 へ戻る方向に動く。
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Video, "V");
-        var a = MakeClip("A", 0, 3);
-        var b = MakeClip("B", 3, 4);
+        var a = MakeClip("A", 0, 90);
+        var b = MakeClip("B", 90, 120);
         track.Clips.Add(a);
         track.Clips.Add(b);
-        a.DurationSeconds = 6; // 原点復元に相当。
-        b.StartSeconds = 6;
-        TimelineEditor.RippleTrimClipEnd(track, a, 5.0); // 原点の終了 6 基準では無く現在 6 から -1。
-        Assert.Equal(5.0, a.EndSeconds, 9);
-        Assert.Equal(5.0, b.StartSeconds, 9);
+        a.DurationFrames = 180; // 原点復元に相当。
+        b.StartFrame = 180;
+        TimelineEditor.RippleTrimClipEnd(track, a, 150); // 原点の終了 180 基準では無く現在 180 から -30。
+        Assert.Equal(150, a.EndFrame);
+        Assert.Equal(150, b.StartFrame);
     }
 
     [Fact]
     public void RippleTrimStart_Shorten_PullsFollowers()
     {
         var (project, a, b, _) = Sample();
-        TimelineEditor.RippleTrimClipStart(project.Tracks[0], a, 3.0); // 先頭 2→3、長さ -1
-        Assert.Equal(3.0, a.StartSeconds, 9);
-        Assert.Equal(3.0, a.DurationSeconds, 9);
-        Assert.Equal(9.0, b.StartSeconds, 9);
+        TimelineEditor.RippleTrimClipStart(project.Tracks[0], a, 90); // 先頭 60→90、長さ -30
+        Assert.Equal(90, a.StartFrame);
+        Assert.Equal(90, a.DurationFrames);
+        Assert.Equal(270, b.StartFrame);
     }
 
     [Fact]
     public void RippleTrimEnd_AllTracks_FollowersOnOtherTracksMove()
     {
         var (project, a, _, c) = Sample();
-        var d = MakeClip("D", 8, 2);
+        var d = MakeClip("D", 240, 60);
         project.Tracks[1].Clips.Add(d);
-        TimelineEditor.RippleTrimClipEnd(project, project.Tracks[0], a, 4.0, RippleScope.AllTracks);
-        Assert.Equal(6.0, d.StartSeconds, 9); // 8 - 2
-        Assert.Equal(4.0, c.StartSeconds, 9); // 旧終了 6 より前に始まるので動かない。
+        TimelineEditor.RippleTrimClipEnd(project, project.Tracks[0], a, 120, RippleScope.AllTracks);
+        Assert.Equal(180, d.StartFrame); // 240 - 60
+        Assert.Equal(120, c.StartFrame); // 旧終了 180 より前に始まるので動かない。
     }
 
     [Fact]
     public void RippleMove_MovesClipAndFollowersTogether()
     {
         var (project, a, b, _) = Sample();
-        var applied = TimelineEditor.RippleMoveClip(project.Tracks[0], a, 5.0);
-        Assert.Equal(3.0, applied, 9);
-        Assert.Equal(5.0, a.StartSeconds, 9);
-        Assert.Equal(13.0, b.StartSeconds, 9);
+        var applied = TimelineEditor.RippleMoveClip(project.Tracks[0], a, 150);
+        Assert.Equal(90, applied);
+        Assert.Equal(150, a.StartFrame);
+        Assert.Equal(390, b.StartFrame);
     }
 
     [Fact]
     public void RippleMove_ClampsAtZero()
     {
         var (project, a, b, _) = Sample();
-        var applied = TimelineEditor.RippleMoveClip(project.Tracks[0], a, -10.0);
-        Assert.Equal(-2.0, applied, 9); // 開始 2 が 0 になるまでだけ。
-        Assert.Equal(0.0, a.StartSeconds, 9);
-        Assert.Equal(8.0, b.StartSeconds, 9);
+        var applied = TimelineEditor.RippleMoveClip(project.Tracks[0], a, -300);
+        Assert.Equal(-60, applied); // 開始 60 が 0 になるまでだけ。
+        Assert.Equal(0, a.StartFrame);
+        Assert.Equal(240, b.StartFrame);
     }
 
     // ---- グループ化 ----
@@ -239,8 +239,8 @@ public sealed class SnapRippleGroupTests
         Assert.Equal(2, ClipGroups.GetClips(project, id).Count);
         var bounds = ClipGroups.GetBounds(project, id);
         Assert.NotNull(bounds);
-        Assert.Equal(2.0, bounds!.Value.StartSeconds, 9);
-        Assert.Equal(8.0, bounds.Value.EndSeconds, 9);
+        Assert.Equal(60, bounds!.Value.StartFrame);
+        Assert.Equal(240, bounds.Value.EndFrame);
     }
 
     [Fact]
@@ -277,10 +277,10 @@ public sealed class SnapRippleGroupTests
     {
         var (project, a, _, c) = Sample();
         var id = ClipGroups.GroupClips(project, new[] { a, c });
-        var applied = ClipGroups.MoveGroup(project, id, 3.0);
-        Assert.Equal(3.0, applied, 9);
-        Assert.Equal(5.0, a.StartSeconds, 9);
-        Assert.Equal(7.0, c.StartSeconds, 9);
+        var applied = ClipGroups.MoveGroup(project, id, 90);
+        Assert.Equal(90, applied);
+        Assert.Equal(150, a.StartFrame);
+        Assert.Equal(210, c.StartFrame);
     }
 
     [Fact]
@@ -288,33 +288,33 @@ public sealed class SnapRippleGroupTests
     {
         var (project, a, _, c) = Sample();
         var id = ClipGroups.GroupClips(project, new[] { a, c });
-        var applied = ClipGroups.MoveGroup(project, id, -10.0);
-        Assert.Equal(-2.0, applied, 9);
-        Assert.Equal(0.0, a.StartSeconds, 9);
-        Assert.Equal(2.0, c.StartSeconds, 9);
+        var applied = ClipGroups.MoveGroup(project, id, -300);
+        Assert.Equal(-60, applied);
+        Assert.Equal(0, a.StartFrame);
+        Assert.Equal(60, c.StartFrame);
     }
 
     [Fact]
     public void TrimGroupEnd_TrimsOnlyClipsTouchingRightEdge()
     {
         var (project, a, _, c) = Sample();
-        // A:2-6, C:4-8 → 右端は C の終了 8。
+        // A:60-180, C:120-240 → 右端は C の終了 240。
         var id = ClipGroups.GroupClips(project, new[] { a, c });
-        ClipGroups.TrimGroupEnd(project, id, 7.0);
-        Assert.Equal(7.0, c.EndSeconds, 9);
-        Assert.Equal(6.0, a.EndSeconds, 9); // 端に接していない A は不変。
+        ClipGroups.TrimGroupEnd(project, id, 210);
+        Assert.Equal(210, c.EndFrame);
+        Assert.Equal(180, a.EndFrame); // 端に接していない A は不変。
     }
 
     [Fact]
     public void TrimGroupStart_TrimsOnlyClipsTouchingLeftEdge()
     {
         var (project, a, _, c) = Sample();
-        // 左端は A の開始 2。
+        // 左端は A の開始 60。
         var id = ClipGroups.GroupClips(project, new[] { a, c });
-        ClipGroups.TrimGroupStart(project, id, 3.0);
-        Assert.Equal(3.0, a.StartSeconds, 9);
-        Assert.Equal(3.0, a.DurationSeconds, 9);
-        Assert.Equal(4.0, c.StartSeconds, 9); // C は不変。
+        ClipGroups.TrimGroupStart(project, id, 90);
+        Assert.Equal(90, a.StartFrame);
+        Assert.Equal(90, a.DurationFrames);
+        Assert.Equal(120, c.StartFrame); // C は不変。
     }
 
     [Fact]
@@ -322,15 +322,15 @@ public sealed class SnapRippleGroupTests
     {
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Video, "V");
-        var a = MakeClip("A", 0, 10);
-        var b = MakeClip("B", 5, 5); // A と同じ右端 10 だが、開始が 5。
+        var a = MakeClip("A", 0, 300);
+        var b = MakeClip("B", 150, 150); // A と同じ右端 300 だが、開始が 150。
         track.Clips.Add(a);
         track.Clips.Add(b);
         var id = ClipGroups.GroupClips(project, new[] { a, b });
-        // 4.0 は B の開始 5 より前なので B をトリミングできない → 全体が失敗し A も変わらない。
-        Assert.Throws<ArgumentOutOfRangeException>(() => ClipGroups.TrimGroupEnd(project, id, 4.0));
-        Assert.Equal(10.0, a.EndSeconds, 9);
-        Assert.Equal(10.0, b.EndSeconds, 9);
+        // 120 は B の開始 150 より前なので B をトリミングできない → 全体が失敗し A も変わらない。
+        Assert.Throws<ArgumentOutOfRangeException>(() => ClipGroups.TrimGroupEnd(project, id, 120));
+        Assert.Equal(300, a.EndFrame);
+        Assert.Equal(300, b.EndFrame);
     }
 
     [Fact]
@@ -338,7 +338,7 @@ public sealed class SnapRippleGroupTests
     {
         var (project, a, b, _) = Sample();
         var id = ClipGroups.GroupClips(project, new[] { a, b });
-        var second = TimelineEditor.SplitClip(project.Tracks[0], a, 4.0);
+        var second = TimelineEditor.SplitClip(project.Tracks[0], a, 120);
         Assert.NotNull(second);
         Assert.Equal(id, a.GroupId);
         Assert.Equal(id, second!.GroupId);
@@ -362,13 +362,13 @@ public sealed class SnapRippleGroupTests
         // 後半（同じグループ）も後続として詰まる。相対関係はリップル規則が優先する（設計規則）。
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Video, "V");
-        var a = MakeClip("A", 0, 4);
-        var b = MakeClip("B", 4, 4);
+        var a = MakeClip("A", 0, 120);
+        var b = MakeClip("B", 120, 120);
         track.Clips.Add(a);
         track.Clips.Add(b);
         ClipGroups.GroupClips(project, new[] { a, b });
         TimelineEditor.RippleDeleteClip(track, a);
-        Assert.Equal(0.0, b.StartSeconds, 9);
+        Assert.Equal(0, b.StartFrame);
         ClipGroups.CleanupSingletonGroups(project);
         Assert.Null(b.GroupId);
     }

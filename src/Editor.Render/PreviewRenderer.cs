@@ -15,7 +15,7 @@ public sealed class PreviewRenderer : IDisposable
 {
     private readonly IFrameRenderer _inner;
     private SKBitmap? _lastBitmap;
-    private (double TimeSeconds, PreviewResolution Resolution, int Width, int Height)? _lastKey;
+    private (double Frame, PreviewResolution Resolution, int Width, int Height)? _lastKey;
 
     public PreviewRenderer(IFrameRenderer inner)
     {
@@ -23,7 +23,7 @@ public sealed class PreviewRenderer : IDisposable
     }
 
     public async Task<SKBitmap> RenderPreviewAsync(
-        EditorProject project, double timeSeconds, PreviewResolution resolution,
+        EditorProject project, double timelineFrame, PreviewResolution resolution,
         (int Width, int Height)? maxDisplaySize = null,
         CancellationToken ct = default)
     {
@@ -40,11 +40,11 @@ public sealed class PreviewRenderer : IDisposable
             }
         }
 
-        var key = (timeSeconds, resolution, width, height);
+        var key = (timelineFrame, resolution, width, height);
         if (_lastKey == key && _lastBitmap is not null)
             return _lastBitmap;
 
-        var bitmap = await _inner.RenderFrameAsync(project, timeSeconds, width, height, ct)
+        var bitmap = await _inner.RenderFrameAsync(project, timelineFrame, width, height, ct)
             .ConfigureAwait(false);
 
         _lastBitmap?.Dispose();
@@ -54,7 +54,7 @@ public sealed class PreviewRenderer : IDisposable
     }
 
     /// <summary>
-    /// キャッシュを捨てる。プロジェクトが変わったときに呼ぶ（同じ時刻でも描き直すため）。
+    /// キャッシュを捨てる。プロジェクトが変わったときに呼ぶ（同じフレームでも描き直すため）。
     /// ビットマップ自体は残す。表示中のコントロールがまだ参照しているため、
     /// ここで破棄すると描画時に破棄済みオブジェクトを触る恐れがある。
     /// 次の描画で置き換えるときに破棄される。

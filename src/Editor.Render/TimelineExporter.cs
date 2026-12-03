@@ -49,11 +49,14 @@ public sealed class FrameSequenceExporter : ITimelineExporter
         IProgress<double>? progress = null, CancellationToken ct = default)
     {
         settings.Validate();
-        var startSeconds = project.EffectiveExportInSeconds;
-        var endSeconds = project.EffectiveExportOutSeconds;
-        var totalFrames = Math.Max(1, (int)Math.Ceiling((endSeconds - startSeconds) * settings.FrameRate));
+        var startFrame = project.EffectiveExportInFrame;
+        var endFrame = project.EffectiveExportOutFrame;
+        var projectFps = FrameTime.EffectiveFrameRate(project.FrameRate);
+        // 出力フレーム数：範囲のプロジェクトフレーム数を出力 fps へ換算する。
+        var totalFrames = Math.Max(1, (int)Math.Ceiling(
+            (endFrame - startFrame) * (double)settings.FrameRate / projectFps));
 
-        var audioPlan = await _audioPlanner.BuildAudioPlanAsync(project, startSeconds, endSeconds, ct)
+        var audioPlan = await _audioPlanner.BuildAudioPlanAsync(project, startFrame, endFrame, ct)
             .ConfigureAwait(false);
 
         string args;
@@ -74,7 +77,7 @@ public sealed class FrameSequenceExporter : ITimelineExporter
                 var labels = string.Concat(audioPlan.Inputs.Select(i => $"[{i.Label}]"));
                 graph += $";{labels}amix=inputs={audioPlan.Inputs.Count}:normalize=0[aout]";
             }
-            var duration = endSeconds - startSeconds;
+            var duration = (endFrame - startFrame) / (double)projectFps;
             args = $"-y -f rawvideo -pix_fmt bgra -s {settings.Width}x{settings.Height} " +
                    $"-r {settings.FrameRate} -i -{audioInputs} " +
                    $"-filter_complex \"{graph}\" -map 0:v -map \"[{audioPlan.MapLabel}]\" " +
@@ -105,11 +108,12 @@ public sealed class FrameSequenceExporter : ITimelineExporter
             for (var i = 0; i < totalFrames; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                var timeSeconds = startSeconds + (double)i / settings.FrameRate;
+                // 出力フレーム i はプロジェクトフレーム startFrame + i×(プロジェクトfps/出力fps) に対応する。
+                var timelineFrame = startFrame + (double)i * projectFps / settings.FrameRate;
 
                 stopwatch.Restart();
                 using var frame = await _renderer
-                    .RenderFrameAsync(project, timeSeconds, settings.Width, settings.Height, ct)
+                    .RenderFrameAsync(project, timelineFrame, settings.Width, settings.Height, ct)
                     .ConfigureAwait(false);
                 renderTime += stopwatch.Elapsed;
 

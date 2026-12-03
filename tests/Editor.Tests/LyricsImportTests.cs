@@ -287,8 +287,8 @@ public sealed class LyricsImportTests
         {
             Name = "クリップ1",
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10
+            StartFrame = 0,
+            DurationFrames = 300
         });
         return project;
     }
@@ -308,8 +308,8 @@ public sealed class LyricsImportTests
         Assert.Equal(new[] { "one", "two" }, added.Select(c => c.Text));
         Assert.Equal(new[] { "one", "two" }, added.Select(c => c.Name));
         Assert.All(added, c => Assert.Equal(ClipKind.Text, c.Kind));
-        Assert.Equal(new[] { 5.0, 8.0 }, added.Select(c => c.StartSeconds));
-        Assert.All(added, c => Assert.Equal(2.5, c.DurationSeconds));
+        Assert.Equal(new long[] { 150, 240 }, added.Select(c => c.StartFrame));
+        Assert.All(added, c => Assert.Equal(75, c.DurationFrames));
         Assert.Same(textTrack.Clips[0], added[0]);
     }
 
@@ -324,8 +324,8 @@ public sealed class LyricsImportTests
             Name = "既存",
             Kind = ClipKind.Text,
             Text = "既存",
-            StartSeconds = 0,
-            DurationSeconds = 5
+            StartFrame = 0,
+            DurationFrames = 150
         });
         var plan = LyricsImport.PlanClips(new[] { "new" }, DefaultOptions(start: 10));
 
@@ -347,8 +347,8 @@ public sealed class LyricsImportTests
             Name = "歌詞テロップ",
             Kind = ClipKind.Text,
             Text = "歌詞テロップ",
-            StartSeconds = 0,
-            DurationSeconds = 5
+            StartFrame = 0,
+            DurationFrames = 150
         };
         var plan = LyricsImport.PlanClips(new[] { "one" }, DefaultOptions(start: 0));
 
@@ -372,6 +372,6 @@ public sealed class LyricsImportTests
 
         var textTrack = restored.Tracks.Single(t => t.Kind == TrackKind.Text);
         Assert.Equal(new[] { "あいうえお", "かきくけこ" }, textTrack.Clips.Select(c => c.Text));
-        Assert.Equal(new[] { 2.0, 5.0 }, textTrack.Clips.Select(c => c.StartSeconds));
+        Assert.Equal(new long[] { 60, 150 }, textTrack.Clips.Select(c => c.StartFrame));
     }
 }

@@ -1,8 +1,7 @@
 // 単一クリップ書き出し（ExportService）の音声フェード対応テスト。
 // 単一クリップ書き出しがタイムライン書き出しと同じ Core の包絡
 // （AudioGainEnvelope.BuildBreakpoints → BuildVolumeFilter）を読むことを担保する。
-// ダッキングは単一クリップ書き出しの対象外（トリガークリップの解析が要るため。
-// ExportService のドキュメント参照）。
+// ダッキングはトリガークリップを指定する方式で対応済み（SingleClipDuckingTests）。
 
 using Editor.Core;
 using Editor.Media;
@@ -20,11 +19,11 @@ public sealed class SingleClipFadeExportTests
         {
             Kind = ClipKind.Audio,
             SourcePath = "dummy.wav",
-            StartSeconds = 10,
-            DurationSeconds = duration,
+            StartFrame = 300,
+            DurationFrames = (long)(duration * 30),
         };
-        clip.AudioFadeInSeconds = fadeIn;
-        clip.AudioFadeOutSeconds = fadeOut;
+        clip.AudioFadeInFrames = (long)(fadeIn * 30);
+        clip.AudioFadeOutFrames = (long)(fadeOut * 30);
         return clip;
     }
 
@@ -34,9 +33,9 @@ public sealed class SingleClipFadeExportTests
     public void BuildFadeEnvelope_MatchesTimelineBreakpoints_ForSameClipSettings()
     {
         var clip = MakeClip(duration: 4, fadeIn: 1.0, fadeOut: 1.5);
-        var timeline = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>());
+        var timeline = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>(), 30);
 
-        var single = ExportService.BuildFadeEnvelope(1.0, 1.5, clip.DurationSeconds);
+        var single = ExportService.BuildFadeEnvelope(1.0, 1.5, FrameTime.ToSeconds(clip.DurationFrames, 30));
 
         Assert.NotNull(single);
         Assert.Equal(timeline, single);
@@ -46,7 +45,7 @@ public sealed class SingleClipFadeExportTests
     public void SingleClipFilter_FadeOnly_EqualsTimelineVolumeFilter()
     {
         var clip = MakeClip(duration: 4, fadeIn: 1.0, fadeOut: 1.0);
-        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>());
+        var breakpoints = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>(), 30);
         // タイムライン経路のフィルタ（末尾カンマ付き）から作った期待値。
         var timelineFilter = AudioExportPlanner.EnvelopeVolumeFilter(breakpoints);
         Assert.EndsWith(",", timelineFilter);
@@ -86,7 +85,7 @@ public sealed class SingleClipFadeExportTests
         Assert.Equal(string.Empty, ExportService.BuildFilterArguments(false, 1.0, null));
         // フェード無しクリップのブレークポイント列（全て等倍）を渡しても付けない。
         var clip = MakeClip(duration: 4);
-        var ones = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>());
+        var ones = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>(), 30);
         Assert.Equal(string.Empty, ExportService.BuildFilterArguments(false, 1.0, ones));
         // 逆再生・速度変更だけの従来の組み合わせも不変。
         Assert.Equal(" -vf reverse,setpts=PTS/2.000 -af areverse,atempo=2.000",
@@ -133,7 +132,7 @@ public sealed class SingleClipFadeExportTests
         // 中央 0.25 の山型。ブレークポイント列はタイムライン経路と同一で、
         // ゲインは [0, 1] の範囲を出ない。
         var clip = MakeClip(duration: 2, fadeIn: 2.0, fadeOut: 2.0);
-        var timeline = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>());
+        var timeline = AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>(), 30);
 
         var single = ExportService.BuildFadeEnvelope(2.0, 2.0, timelineDurationSeconds: 2);
 

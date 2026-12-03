@@ -18,7 +18,7 @@ public sealed partial class MainViewModel
 {
     // ---- マーカー（MV作業で曲の区切り・サビ・ドロップに印を付ける） ----
 
-    /// <summary>マーカー一覧の表示・編集用行（時刻順）。</summary>
+    /// <summary>マーカー一覧の表示・編集用行（フレーム順）。</summary>
     public ObservableCollection<MarkerRow> MarkerRows { get; } = new();
 
     private MarkerRow? _selectedMarker;
@@ -30,7 +30,7 @@ public sealed partial class MainViewModel
         set { _selectedMarker = value; OnPropertyChanged(); }
     }
 
-    /// <summary>マーカー行を作り直す（時刻順）。選択中のマーカーが残っていれば選択を引き継ぐ。</summary>
+    /// <summary>マーカー行を作り直す（フレーム順）。選択中のマーカーが残っていれば選択を引き継ぐ。</summary>
     public void RefreshMarkerRows()
     {
         var selected = _selectedMarker?.Marker;
@@ -46,11 +46,11 @@ public sealed partial class MainViewModel
     public void AddMarkerAtPlayhead()
     {
         BeginEdit();
-        var marker = Project.AddMarker(PlayheadSeconds, NextDefaultMarkerName());
+        var marker = Project.AddMarker(PlayheadFrame, NextDefaultMarkerName());
         RefreshMarkerRows();
         SelectedMarker = MarkerRows.FirstOrDefault(r => r.Marker == marker);
         NotifyTimelineChanged();
-        StatusMessage = $"マーカーを追加しました：{marker.Name}（{marker.TimeSeconds:F2}s）";
+        StatusMessage = $"マーカーを追加しました：{marker.Name}（フレーム {marker.Frame}）";
     }
 
     /// <summary>未使用の最小の番号で「マーカー N」を作る（削除で空いた番号は再利用する）。</summary>
@@ -93,28 +93,28 @@ public sealed partial class MainViewModel
     /// <summary>再生ヘッドを次のマーカーへ移動する。次のマーカーが無ければ何もしない。</summary>
     public void JumpToNextMarker()
     {
-        var next = Project.NextMarkerAfter(PlayheadSeconds);
+        var next = Project.NextMarkerAfter(PlayheadFrame);
         if (next is null)
         {
             StatusMessage = "次のマーカーはありません。";
             return;
         }
-        PlayheadSeconds = next.TimeSeconds;
+        PlayheadFrame = next.Frame;
         SelectMarker(next);
-        StatusMessage = $"マーカー「{next.Name}」へ移動しました（{PlayheadSeconds:F2}s）。";
+        StatusMessage = $"マーカー「{next.Name}」へ移動しました（フレーム {PlayheadFrame}）。";
     }
 
     /// <summary>再生ヘッドを前のマーカーへ移動する。前のマーカーが無ければ何もしない。</summary>
     public void JumpToPreviousMarker()
     {
-        var prev = Project.PreviousMarkerBefore(PlayheadSeconds);
+        var prev = Project.PreviousMarkerBefore(PlayheadFrame);
         if (prev is null)
         {
             StatusMessage = "前のマーカーはありません。";
             return;
         }
-        PlayheadSeconds = prev.TimeSeconds;
+        PlayheadFrame = prev.Frame;
         SelectMarker(prev);
-        StatusMessage = $"マーカー「{prev.Name}」へ移動しました（{PlayheadSeconds:F2}s）。";
+        StatusMessage = $"マーカー「{prev.Name}」へ移動しました（フレーム {PlayheadFrame}）。";
     }
 }

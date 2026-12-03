@@ -46,12 +46,12 @@ public sealed class DipTests
     private sealed class StubFrameRenderer : IFrameRenderer
     {
         public Task<SKBitmap> RenderFrameAsync(
-            EditorProject project, double timeSeconds, int width, int height,
+            EditorProject project, double timelineFrame, int width, int height,
             CancellationToken ct = default)
             => Task.FromResult(new SKBitmap(1, 1));
     }
 
-    private static EditorProject ProjectWithClips(params (string Path, double Start)[] clips)
+    private static EditorProject ProjectWithClips(params (string Path, long Start)[] clips)
     {
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Audio, "A1");
@@ -61,8 +61,8 @@ public sealed class DipTests
             {
                 Kind = ClipKind.Audio,
                 SourcePath = path,
-                StartSeconds = start,
-                DurationSeconds = 1.0
+                StartFrame = start,
+                DurationFrames = 30
             });
         }
         return project;
@@ -78,7 +78,7 @@ public sealed class DipTests
         var project = ProjectWithClips(("audio.wav", 0), ("video.mp4", 0), ("broken.wav", 0));
         var planner = new AudioExportPlanner(probe);
 
-        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 1.0, CancellationToken.None);
+        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 30, CancellationToken.None);
 
         // 音声ありだけが入力に含まれ、音声なし・読めない素材はスキップされる。
         Assert.Single(inputs);
@@ -96,7 +96,7 @@ public sealed class DipTests
         var project = ProjectWithClips(("broken.wav", 0));
         var planner = new AudioExportPlanner(probe);
 
-        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 1.0, CancellationToken.None);
+        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 30, CancellationToken.None);
 
         Assert.Empty(inputs);
         Assert.Null(mapLabel);

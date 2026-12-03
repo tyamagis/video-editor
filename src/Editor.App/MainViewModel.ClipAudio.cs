@@ -113,7 +113,7 @@ public sealed partial class MainViewModel
         try
         {
             peak = await _peakProvider
-                .GetPeakAsync(clip.SourcePath, clip.InPointSeconds, clip.SourceDurationSeconds)
+                .GetPeakAsync(clip.SourcePath, clip.GetInPointSeconds(Project.FrameRate), clip.GetSourceDurationSeconds(Project.FrameRate))
                 .ConfigureAwait(true);
         }
         catch (Exception ex)
@@ -143,28 +143,32 @@ public sealed partial class MainViewModel
 
     // ---- 音声フェード／ダッキング（インスペクタ） ----
 
-    /// <summary>選択中クリップの音声フェードインの長さ（タイムライン秒、0〜60）。連続変更は欄の GotFocus でスナップショットを取る流儀（ノーマライズ目標と同じ）。</summary>
-    public double SelectedClipAudioFadeInSeconds
+    /// <summary>フェード長の上限（フレーム）＝ 60秒分。包絡側の上限（AudioGainEnvelope.MaxFadeSeconds）と一致させる。</summary>
+    private long MaxFadeFrames
+        => (long)(AudioGainEnvelope.MaxFadeSeconds * FrameTime.EffectiveFrameRate(Project.FrameRate));
+
+    /// <summary>選択中クリップの音声フェードインの長さ（タイムラインフレーム、0〜60秒分）。連続変更は欄の GotFocus でスナップショットを取る流儀（ノーマライズ目標と同じ）。</summary>
+    public long SelectedClipAudioFadeInFrames
     {
-        get => SelectedClip?.AudioFadeInSeconds ?? 0;
+        get => SelectedClip?.AudioFadeInFrames ?? 0;
         set
         {
             if (SelectedClip is null)
                 return;
-            SelectedClip.AudioFadeInSeconds = AudioGainEnvelope.ClampFadeSeconds(value);
+            SelectedClip.AudioFadeInFrames = Math.Clamp(value, 0, MaxFadeFrames);
             OnPropertyChanged();
         }
     }
 
-    /// <summary>選択中クリップの音声フェードアウトの長さ（タイムライン秒、0〜60）。</summary>
-    public double SelectedClipAudioFadeOutSeconds
+    /// <summary>選択中クリップの音声フェードアウトの長さ（タイムラインフレーム、0〜60秒分）。</summary>
+    public long SelectedClipAudioFadeOutFrames
     {
-        get => SelectedClip?.AudioFadeOutSeconds ?? 0;
+        get => SelectedClip?.AudioFadeOutFrames ?? 0;
         set
         {
             if (SelectedClip is null)
                 return;
-            SelectedClip.AudioFadeOutSeconds = AudioGainEnvelope.ClampFadeSeconds(value);
+            SelectedClip.AudioFadeOutFrames = Math.Clamp(value, 0, MaxFadeFrames);
             OnPropertyChanged();
         }
     }

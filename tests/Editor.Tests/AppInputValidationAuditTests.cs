@@ -69,26 +69,26 @@ public sealed class AppInputValidationAuditTests
         {
             var clip = new Clip
             {
-                StartSeconds = bad,
-                DurationSeconds = bad,
-                InPointSeconds = bad,
+                StartFrame = -1,
+                DurationFrames = -1,
+                InPointFrames = -1,
                 FontSize = bad,
-                TransitionDurationSeconds = bad,
+                TransitionDurationFrames = -1,
                 Brightness = bad,
                 Contrast = bad,
                 NoiseReductionStrength = bad,
                 NormalizeTargetDb = bad
             };
-            Assert.Equal(0, clip.StartSeconds);
-            Assert.Equal(0, clip.DurationSeconds);
-            Assert.Equal(0, clip.InPointSeconds);
+            Assert.Equal(0, clip.StartFrame);
+            Assert.Equal(0, clip.DurationFrames);
+            Assert.Equal(0, clip.InPointFrames);
             Assert.Equal(64, clip.FontSize);
-            Assert.Equal(1.0, clip.TransitionDurationSeconds);
+            Assert.Equal(0, clip.TransitionDurationFrames);
             Assert.Equal(0, clip.Brightness);
             Assert.Equal(1.0, clip.Contrast);
             Assert.Equal(0.5, clip.NoiseReductionStrength);
             Assert.Equal(AudioNormalizer.DefaultTargetDb, clip.NormalizeTargetDb);
-            Assert.True(double.IsFinite(clip.EndSeconds));
+            Assert.Equal(0, clip.EndFrame);
         }
     }
 
@@ -97,21 +97,21 @@ public sealed class AppInputValidationAuditTests
     {
         var clip = new Clip
         {
-            StartSeconds = 2.5,
-            DurationSeconds = 3.5,
-            InPointSeconds = 1.25,
+            StartFrame = 75,
+            DurationFrames = 105,
+            InPointFrames = 38,
             FontSize = 48,
-            TransitionDurationSeconds = -1.0, // 評価側で「無し」扱いの既存セマンティクスを保つ
+            TransitionDurationFrames = -30, // 負値は 0 に戻され、評価側で「無し」扱いになる（旧 -1.0 秒の意図を維持）
             Brightness = 0.5,
             Contrast = 1.5,
             NoiseReductionStrength = 0.25,
             NormalizeTargetDb = -3.0
         };
-        Assert.Equal(2.5, clip.StartSeconds);
-        Assert.Equal(3.5, clip.DurationSeconds);
-        Assert.Equal(1.25, clip.InPointSeconds);
+        Assert.Equal(75, clip.StartFrame);
+        Assert.Equal(105, clip.DurationFrames);
+        Assert.Equal(38, clip.InPointFrames);
         Assert.Equal(48, clip.FontSize);
-        Assert.Equal(-1.0, clip.TransitionDurationSeconds);
+        Assert.Equal(0, clip.TransitionDurationFrames);
         Assert.Equal(0.5, clip.Brightness);
         Assert.Equal(1.5, clip.Contrast);
         Assert.Equal(0.25, clip.NoiseReductionStrength);
@@ -128,14 +128,14 @@ public sealed class AppInputValidationAuditTests
             var project = new EditorProject
             {
                 Bpm = bad,
-                ExportInSeconds = bad,
-                ExportOutSeconds = bad,
-                BeatOffsetSeconds = bad
+                ExportInFrame = -1,
+                ExportOutFrame = -1,
+                BeatOffsetFrames = -1
             };
             Assert.Equal(120.0, project.Bpm);
-            Assert.Equal(0, project.ExportInSeconds);
-            Assert.Equal(0, project.ExportOutSeconds);
-            Assert.Equal(0, project.BeatOffsetSeconds);
+            Assert.Equal(0, project.ExportInFrame);
+            Assert.Equal(0, project.ExportOutFrame);
+            Assert.Equal(0, project.BeatOffsetFrames);
             // 拍グリッド計算が例外にならないこと（BPM NaN のときの実害）。
             Assert.True(BeatGridCalculator.BeatIntervalSeconds(project.Bpm) > 0);
         }
@@ -199,8 +199,8 @@ public sealed class AppInputValidationAuditTests
     {
         foreach (var bad in NonFinite)
         {
-            var keyframe = new Keyframe(bad, bad);
-            Assert.Equal(0, keyframe.TimeSeconds);
+            var keyframe = new Keyframe(-1, bad);
+            Assert.Equal(0, keyframe.TimeFrames);
             Assert.Equal(0, keyframe.Value);
         }
     }
@@ -210,8 +210,8 @@ public sealed class AppInputValidationAuditTests
     {
         foreach (var bad in NonFinite)
         {
-            var marker = new Marker { TimeSeconds = bad };
-            Assert.Equal(0, marker.TimeSeconds);
+            var marker = new Marker { Frame = -1 };
+            Assert.Equal(0, marker.Frame);
         }
     }
 }

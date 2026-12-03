@@ -29,8 +29,8 @@ public interface IProjectSessionHost
     /// <summary>選択中クリップ。復元・読込時は null にして選択を外す。</summary>
     Clip? SelectedClip { set; }
 
-    /// <summary>再生ヘッド位置（秒）。復元時は復元後の長さで丸める。</summary>
-    double PlayheadSeconds { get; set; }
+    /// <summary>再生ヘッド位置（フレーム）。復元時は復元後の長さで丸める。</summary>
+    long PlayheadFrame { get; set; }
 
     /// <summary>ステータスバーに出す文言を設定する。</summary>
     void SetStatusMessage(string message);
@@ -187,7 +187,7 @@ public sealed class ProjectSession : INotifyPropertyChanged
         _host.SetProject(ProjectStore.Deserialize(json));
         _host.SelectedClip = null; // 復元前のクリップ参照は古くなるので選択を外す。
         // 再生ヘッドが復元後の長さを超えていたら末尾に丸める。
-        _host.PlayheadSeconds = Math.Min(_host.PlayheadSeconds, _host.Project.DurationSeconds);
+        _host.PlayheadFrame = Math.Min(_host.PlayheadFrame, _host.Project.DurationFrames);
         RaiseUndoStateChanged();
     }
 
@@ -223,7 +223,7 @@ public sealed class ProjectSession : INotifyPropertyChanged
         ClearUndoHistory();
         _host.SetProject(ProjectStore.Load(path));
         _host.SelectedClip = null;
-        _host.PlayheadSeconds = 0;
+        _host.PlayheadFrame = 0;
 
         // 自動保存ファイルを直接開いた場合は復旧扱いにする。
         // 本ファイルのパスを現在パスにして、保存すると本ファイルへ書くようにする。
@@ -288,7 +288,7 @@ public sealed class ProjectSession : INotifyPropertyChanged
         ClearUndoHistory();
         _host.SetProject(project);
         _host.SelectedClip = null;
-        _host.PlayheadSeconds = 0;
+        _host.PlayheadFrame = 0;
         CurrentProjectPath = null;
         _host.OnProjectPathChanged();
         _recoveryPending = false;
@@ -326,7 +326,7 @@ public sealed class ProjectSession : INotifyPropertyChanged
         ClearUndoHistory();
         _host.SetProject(ProjectStore.Load(autosavePath));
         _host.SelectedClip = null;
-        _host.PlayheadSeconds = 0;
+        _host.PlayheadFrame = 0;
         _recoveryPending = false;
         HasRecoveryAutosave = false;
         AutosaveInfo = string.Empty;

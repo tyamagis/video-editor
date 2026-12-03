@@ -70,11 +70,11 @@ public sealed class DetectionService : INotifyPropertyChanged
     /// <summary>保留中の無音検出の対象クリップ。プロジェクトから無くなれば適用できない。</summary>
     private Clip? _pendingSilenceClip;
 
-    /// <summary>保留中の無音検出時のクリップのイン点（秒）。検出後にトリミングされていたら適用しない。</summary>
-    private double _pendingSilenceInPoint;
+    /// <summary>保留中の無音検出時のクリップのイン点（フレーム）。検出後にトリミングされていたら適用しない。</summary>
+    private long _pendingSilenceInPointFrames;
 
-    /// <summary>保留中の無音検出時のクリップの長さ（秒）。検出後に長さが変わっていたら適用しない。</summary>
-    private double _pendingSilenceDuration;
+    /// <summary>保留中の無音検出時のクリップの長さ（フレーム）。検出後に長さが変わっていたら適用しない。</summary>
+    private long _pendingSilenceDurationFrames;
 
     /// <summary>保留中の無音検出時の逆再生フラグ。検出後に切り替えていたら適用しない。</summary>
     private bool _pendingSilenceReversed;
@@ -217,36 +217,41 @@ public sealed class DetectionService : INotifyPropertyChanged
 
         _host.BeginEdit();
 
-        // 素材内時刻をタイムライン時刻に変換する（Clip.GetTimelineTimeSeconds。
+        var fps = _host.Project.FrameRate;
+        // 素材内時刻をタイムラインフレームに変換する（Clip.GetTimelineFrame。
         // 速度・逆再生を含む唯一の逆写像。逆再生なら素材の後ろの拍がタイムラインの
         // 手前に来て、速度が掛かると拍の間隔もタイムライン上で ÷速度 になる）。
         // 逆再生のオフセットは、素材で最後の拍（タイムラインでは最初の拍）を基準にする。
-        var rawOffset = clip.IsReversed && result.BeatTimes.Count > 0
-            ? clip.GetTimelineTimeSeconds(result.BeatTimes.Max())
-            : clip.GetTimelineTimeSeconds(result.OffsetSeconds);
+        var rawOffsetFrame = clip.IsReversed && result.BeatTimes.Count > 0
+            ? clip.GetTimelineFrame(result.BeatTimes.Max(), fps)
+            : clip.GetTimelineFrame(result.OffsetSeconds, fps);
         // 拍オフセットは 0〜1周期の範囲に正規化する（負の場合は周期を足して合わせる）。
         // 0 で丸めるだけだと、イン点が大きいときに拍グリッドと検出拍がずれてしまう。
-        var period = 60.0 / result.Bpm.Value;
-        var offset = rawOffset - Math.Floor(rawOffset / period) * period;
+        // 周期はフレームでは一般に非整数なので、正規化は double のフレームで行う。
+        var periodFrames = BeatGridFrames.FramesPerBeat(fps, result.Bpm.Value);
+        var offsetFrames = rawOffsetFrame - Math.Floor(rawOffsetFrame / periodFrames) * periodFrames;
         // 検出は素材全体に対して行われるため、使用範囲外の拍は写像前に捨てる
-        // （GetTimelineTimeSeconds は範囲外を端に丸めるので、写像後に絞ると
+        // （GetTimelineFrame は範囲外を端に丸めるので、写像後に絞ると
         // 範囲外の拍がクリップの端に張り付いて残ってしまう）。
+        // ビートマップ自体は音響解析ドメインの秒で保持するため、フレームへ
+        // 写した拍を秒に戻して格納する（フレーム量子化された値になる）。
+        var inPointSeconds = clip.GetInPointSeconds(fps);
         var beatTimes = result.BeatTimes
-            .Where(t => t >= clip.InPointSeconds - 1e-6
-                        && t <= clip.InPointSeconds + clip.SourceDurationSeconds + 1e-6)
-            .Select(t => clip.GetTimelineTimeSeconds(t))
-            .Where(t => t >= clip.StartSeconds - 1e-6 && t <= clip.EndSeconds + 1e-6)
-            .Select(t => Math.Clamp(t, clip.StartSeconds, clip.EndSeconds))
+            .Where(t => t >= inPointSeconds - 1e-6
+                        && t <= inPointSeconds + clip.GetSourceDurationSeconds(fps) + 1e-6)
+            .Select(t => clip.GetTimelineFrame(t, fps))
+            .Where(f => f >= clip.StartFrame && f <= clip.EndFrame)
+            .Select(f => FrameTime.ToSeconds(f, fps))
             .ToList();
 
         // Bpm セッターは検出済みビートマップを消すので、先に BPM・オフセットを設定する。
         _host.Bpm = result.Bpm.Value;
-        _host.Project.BeatOffsetSeconds = offset;
+        _host.Project.BeatOffsetFrames = (long)Math.Round(offsetFrames, MidpointRounding.AwayFromZero);
         DetectedBeatMap = new BeatMap
         {
             Source = BeatMapSource.WaveformDetected,
             Bpm = result.Bpm.Value,
-            OffsetSeconds = _host.Project.BeatOffsetSeconds,
+            OffsetSeconds = offsetFrames / FrameTime.EffectiveFrameRate(fps),
             BeatTimes = beatTimes
         };
         SetPendingDetection(null, null);
@@ -384,8 +389,9 @@ public sealed class DetectionService : INotifyPropertyChanged
                 MinSilenceSeconds = SilenceMinSeconds,
                 MarginSeconds = SilenceMarginSeconds
             };
+            var fps = _host.Project.FrameRate;
             var result = await _silenceDetector.AnalyzeAsync(
-                clip.SourcePath, clip.InPointSeconds, clip.SourceDurationSeconds, settings)
+                clip.SourcePath, clip.GetInPointSeconds(fps), clip.GetSourceDurationSeconds(fps), settings)
                 .ConfigureAwait(true);
             if (!result.Detected)
             {
@@ -437,8 +443,8 @@ public sealed class DetectionService : INotifyPropertyChanged
         }
         // 検出後にクリップをトリミングしていたら、検出区間とクリップの対応がずれるため適用しない。
         // 逆再生の切り替え・速度の変更も同じ（検出区間のタイムラインへの写し方が変わるため）。
-        if (Math.Abs(clip.InPointSeconds - _pendingSilenceInPoint) > 1e-6
-            || Math.Abs(clip.DurationSeconds - _pendingSilenceDuration) > 1e-6
+        if (clip.InPointFrames != _pendingSilenceInPointFrames
+            || clip.DurationFrames != _pendingSilenceDurationFrames
             || clip.IsReversed != _pendingSilenceReversed
             || Math.Abs(clip.Speed - _pendingSilenceSpeed) > 1e-9)
         {
@@ -459,15 +465,17 @@ public sealed class DetectionService : INotifyPropertyChanged
             return;
         }
 
-        // 検出した区間（イン点からの相対秒）をタイムライン時刻に変換する。
-        // 変換は Clip.GetTimelineTimeSeconds（速度・逆再生を含む唯一の逆写像）に統一する。
+        // 検出した区間（イン点からの相対秒）をタイムラインフレームに変換する。
+        // 変換は Clip.GetTimelineFrame（速度・逆再生を含む唯一の逆写像）に統一する。
         // 逆再生では区間の開始と終了が入れ替わるため、小さい方を開始にする。
+        var fps = _host.Project.FrameRate;
+        var inPointSeconds = clip.GetInPointSeconds(fps);
         var segments = result.Segments
             .Select(s =>
             {
-                var t1 = clip.GetTimelineTimeSeconds(clip.InPointSeconds + s.StartSeconds);
-                var t2 = clip.GetTimelineTimeSeconds(clip.InPointSeconds + s.EndSeconds);
-                return (StartSeconds: Math.Min(t1, t2), EndSeconds: Math.Max(t1, t2));
+                var f1 = clip.GetTimelineFrame(inPointSeconds + s.StartSeconds, fps);
+                var f2 = clip.GetTimelineFrame(inPointSeconds + s.EndSeconds, fps);
+                return (StartFrame: Math.Min(f1, f2), EndFrame: Math.Max(f1, f2));
             })
             .ToList();
 
@@ -487,8 +495,8 @@ public sealed class DetectionService : INotifyPropertyChanged
         _pendingSilence = result;
         _pendingSilenceClip = clip;
         // 検出時のクリップの形を記録する（適用時に変わっていたら適用しない）。
-        _pendingSilenceInPoint = clip?.InPointSeconds ?? 0;
-        _pendingSilenceDuration = clip?.DurationSeconds ?? 0;
+        _pendingSilenceInPointFrames = clip?.InPointFrames ?? 0;
+        _pendingSilenceDurationFrames = clip?.DurationFrames ?? 0;
         _pendingSilenceReversed = clip?.IsReversed ?? false;
         _pendingSilenceSpeed = clip?.Speed ?? 1.0;
         OnPropertyChanged(nameof(HasPendingSilence));

@@ -370,7 +370,7 @@ public sealed class NewEffectsDetailTests
     public void NewKinds_KeyframeEvaluation(EffectKind kind, bool isAmount, double fixedValue, double keyedValue)
     {
         var parameter = ClipEffect.KeyframeParameterName(kind, isAmount);
-        var clip = new Clip { StartSeconds = 0, DurationSeconds = 10 };
+        var clip = new Clip { StartFrame = 0, DurationFrames = 300 };
         var effect = new ClipEffect { Kind = kind, Amount = fixedValue, Radius = fixedValue };
         clip.Effects.Add(effect);
         clip.KeyframeTracks.Add(new KeyframeTrack
@@ -378,13 +378,13 @@ public sealed class NewEffectsDetailTests
             ParameterName = parameter,
             Keyframes =
             {
-                new Keyframe { TimeSeconds = 0, Value = fixedValue },
-                new Keyframe { TimeSeconds = 2, Value = keyedValue }
+                new Keyframe { TimeFrames = 0, Value = fixedValue },
+                new Keyframe { TimeFrames = 60, Value = keyedValue }
             }
         });
 
         var atStart = TimelineEvaluator.EvaluateClip(clip, 0);
-        var atEnd = TimelineEvaluator.EvaluateClip(clip, 2);
+        var atEnd = TimelineEvaluator.EvaluateClip(clip, 60);
         var evaluated = isAmount ? atEnd.Effects[0].Amount : atEnd.Effects[0].Radius;
         var initial = isAmount ? atStart.Effects[0].Amount : atStart.Effects[0].Radius;
         Assert.Equal(fixedValue, initial);
@@ -399,11 +399,11 @@ public sealed class NewEffectsDetailTests
         {
             Id = "audio1",
             Kind = ClipKind.Audio,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             SourcePath = "audio.mp3"
         };
-        var target = new Clip { StartSeconds = 0, DurationSeconds = 10 };
+        var target = new Clip { StartFrame = 0, DurationFrames = 300 };
         target.Effects.Add(new ClipEffect { Kind = EffectKind.Sharpen, Amount = 1 });
         target.AudioBindings.Add(new AudioBinding
         {
@@ -419,10 +419,10 @@ public sealed class NewEffectsDetailTests
         project.Tracks.Add(new Track { Clips = { audio, target } });
 
         // 帯域エネルギー 1.0（最大）なら、キーフレーム値 1 に (1 - 0) が加算されて 2 になる。
-        var evaluated = TimelineEvaluator.EvaluateClip(target, 1, 1.0, project, new FixedEnergyProvider(1.0));
+        var evaluated = TimelineEvaluator.EvaluateClip(target, 30, 1.0, project, new FixedEnergyProvider(1.0));
         Assert.Equal(2, evaluated.Effects[0].Amount);
         // 無音（エネルギー 0）ならキーフレーム値のまま。
-        var silent = TimelineEvaluator.EvaluateClip(target, 1, 1.0, project, new FixedEnergyProvider(0.0));
+        var silent = TimelineEvaluator.EvaluateClip(target, 30, 1.0, project, new FixedEnergyProvider(0.0));
         Assert.Equal(1, silent.Effects[0].Amount);
     }
 
@@ -499,14 +499,14 @@ public sealed class NewEffectsDetailTests
         var clip = new Clip
         {
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             SourcePath = pattern
         };
         clip.Effects.Add(effect);
         project.Tracks.Add(new Track { Clips = { clip } });
         var renderer = new TimelineFrameRenderer(new PatternFrameSource());
-        return await renderer.RenderFrameAsync(project, timeSeconds, Width, Height);
+        return await renderer.RenderFrameAsync(project, timeSeconds * 30, Width, Height);
     }
 
     private static async Task<SKBitmap> RenderPlainAsync(string pattern = "pattern-circle")
@@ -519,16 +519,16 @@ public sealed class NewEffectsDetailTests
         var video = new Clip
         {
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             SourcePath = "pattern-black"
         };
         project.Tracks.Add(new Track { Clips = { video } });
         var text = new Clip
         {
             Kind = ClipKind.Text,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             Text = "A",
             FontFamily = string.Empty,
             FontSize = 48,
@@ -538,7 +538,7 @@ public sealed class NewEffectsDetailTests
             text.Effects.Add(effect);
         project.Tracks.Add(new Track { Clips = { text } });
         var renderer = new TimelineFrameRenderer(new PatternFrameSource());
-        return await renderer.RenderFrameAsync(project, timeSeconds, Width, Height);
+        return await renderer.RenderFrameAsync(project, timeSeconds * 30, Width, Height);
     }
 
     /// <summary>シャープ：細かい模様のある映像が見た目に変わる（配線確認）。</summary>

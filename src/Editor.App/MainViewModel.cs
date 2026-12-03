@@ -45,7 +45,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IProjectSess
     /// <summary>音声再生の開始世代。ピーク解析を待っている間に再生が止められたり
     /// 鳴らし直されたりしたら、古い世代の再生は捨てる。</summary>
     private int _audioPlayGeneration;
-    private double _playheadSeconds;
+    private long _playheadFrame;
     private bool _isPlaying;
     private bool _showWaveform = true;
     private PreviewResolution _previewResolution = PreviewResolution.Full;
@@ -121,6 +121,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IProjectSess
         };
 
         PlayPauseCommand = new RelayCommand(_ => IsPlaying = !IsPlaying);
+        GoToStartCommand = new RelayCommand(_ => GoToStart());
+        GoToEndCommand = new RelayCommand(_ => GoToEnd());
+        StepBackwardCommand = new RelayCommand(_ => StepFrame(-1));
+        StepForwardCommand = new RelayCommand(_ => StepFrame(1));
         SplitCommand = new RelayCommand(_ => SplitAtPlayhead());
         DeleteClipCommand = new RelayCommand(_ => DeleteSelectedClip(), _ => SelectedClip is not null);
         RippleDeleteClipCommand = new RelayCommand(_ => RippleDeleteSelectedClip(), _ => SelectedClip is not null);
@@ -143,14 +147,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IProjectSess
                 _analysisTasks.Clear(); // 解析タスクも新しいプロジェクトのクリップIdで取り直す。
             }
             _project = value;
+            RebuildMediaItemsFromPool(); // 素材プールはプロジェクト保存から再構築する（段階C・C3）。
             _multiSelectedClips.Clear(); // 複数選択は旧プロジェクトのクリップ参照なので破棄する。
             OnPropertyChanged(nameof(MultiSelectedClips));
             RefreshMarkerRows(); // プロジェクトが変わればマーカー一覧も作り直す（選択は引き継げなければ外れる）。
             OnPropertyChanged();
             OnPropertyChanged(nameof(Bpm));
             OnPropertyChanged(nameof(GridMode));
-            OnPropertyChanged(nameof(ExportInSeconds));
-            OnPropertyChanged(nameof(ExportOutSeconds));
+            OnPropertyChanged(nameof(ExportInFrame));
+            OnPropertyChanged(nameof(ExportOutFrame));
             OnPropertyChanged(nameof(ExportRangeLabel));
             NotifyTimelineChanged();
         }
@@ -165,6 +170,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IProjectSess
     }
 
     public ICommand PlayPauseCommand { get; }
+    public ICommand GoToStartCommand { get; }
+    public ICommand GoToEndCommand { get; }
+    public ICommand StepBackwardCommand { get; }
+    public ICommand StepForwardCommand { get; }
     public ICommand SplitCommand { get; }
     public ICommand DeleteClipCommand { get; }
     public ICommand RippleDeleteClipCommand { get; }

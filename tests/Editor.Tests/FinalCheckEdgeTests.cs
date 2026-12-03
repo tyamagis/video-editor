@@ -177,10 +177,10 @@ public sealed class FinalCheckEdgeTests
     [Fact]
     public void CombinedGainAt_OutsideClipRange_IsZero()
     {
-        var clip = new Clip { StartSeconds = 10, DurationSeconds = 4 };
-        Assert.Equal(0, AudioGainEnvelope.CombinedGainAt(clip, 9.999, Array.Empty<AudioSegment>()));
-        Assert.Equal(0, AudioGainEnvelope.CombinedGainAt(clip, 14.001, Array.Empty<AudioSegment>()));
-        Assert.Equal(1.0, AudioGainEnvelope.CombinedGainAt(clip, 12, Array.Empty<AudioSegment>()));
+        var clip = new Clip { StartFrame = 300, DurationFrames = 120 };
+        Assert.Equal(0, AudioGainEnvelope.CombinedGainAt(clip, 299.97, Array.Empty<AudioSegment>(), 30));
+        Assert.Equal(0, AudioGainEnvelope.CombinedGainAt(clip, 420.03, Array.Empty<AudioSegment>(), 30));
+        Assert.Equal(1.0, AudioGainEnvelope.CombinedGainAt(clip, 360, Array.Empty<AudioSegment>(), 30));
     }
 
     // ---------- AudioActivityAnalyzer.FindActiveSegments：境界条件 ----------
@@ -228,23 +228,23 @@ public sealed class FinalCheckEdgeTests
         // 終了端だけが候補（0.5）に近く、開始を前に引くと負になるケース。
         // 候補 0.5、長さ 2、要求開始 0.6 → 終了端 2.6 は候補から遠く、
         // 開始端 0.6 が候補 0.5 に吸着して開始 0.5。
-        var byStart = SnapCalculator.SnapMoveStart(0.6, 2.0, new[] { 0.5 }, 0.2);
-        Assert.Equal(0.5, byStart);
+        var byStart = SnapCalculator.SnapMoveStart(18, 60, new[] { 15.0 }, 6);
+        Assert.Equal(15, byStart);
         // 終了端吸着で開始が負になるケース：候補 1.0、長さ 3、要求開始 0.2。
         // 終了端 3.2 は候補から遠い。開始端 0.2 は候補まで 0.8 で許容外 → そのまま 0.2。
-        var untouched = SnapCalculator.SnapMoveStart(0.2, 3.0, new[] { 1.0 }, 0.5);
-        Assert.Equal(0.2, untouched);
+        var untouched = SnapCalculator.SnapMoveStart(6, 90, new[] { 30.0 }, 15);
+        Assert.Equal(6, untouched);
         // 要求開始が負なら 0 に丸める。
-        var negative = SnapCalculator.SnapMoveStart(-1.0, 2.0, Array.Empty<double>(), 0.1);
+        var negative = SnapCalculator.SnapMoveStart(-30, 60, Array.Empty<double>(), 3);
         Assert.Equal(0, negative);
     }
 
     [Fact]
-    public void CollectSnapTimes_NegativePlayhead_IsExcluded()
+    public void CollectSnapPoints_NegativePlayhead_IsExcluded()
     {
         var project = new EditorProject();
-        var times = SnapCalculator.CollectSnapTimes(project, playheadSeconds: -3);
-        Assert.DoesNotContain(-3.0, times);
+        var times = SnapCalculator.CollectSnapPoints(project, playheadFrame: -90);
+        Assert.DoesNotContain(-90.0, times);
         Assert.Contains(0.0, times);
     }
 
@@ -253,11 +253,11 @@ public sealed class FinalCheckEdgeTests
     [Fact]
     public void ChangeSpeed_NaN_BecomesNormalSpeed()
     {
-        var clip = new Clip { StartSeconds = 0, DurationSeconds = 4, Speed = 2.0 };
+        var clip = new Clip { StartFrame = 0, DurationFrames = 120, Speed = 2.0 };
         TimelineEditor.ChangeSpeed(clip, double.NaN);
         Assert.Equal(1.0, clip.Speed);
-        // 使用範囲（4秒×2倍=8素材秒）を保ち、等速では長さ 8 になる。
-        Assert.Equal(8, clip.DurationSeconds);
+        // 使用範囲（120f×2倍=240素材フレーム）を保ち、等速では長さ 240 になる。
+        Assert.Equal(240, clip.DurationFrames);
     }
 
     [Fact]
@@ -268,20 +268,20 @@ public sealed class FinalCheckEdgeTests
         {
             var clip = new Clip
             {
-                StartSeconds = 3,
-                DurationSeconds = 5,
-                InPointSeconds = 2,
+                StartFrame = 90,
+                DurationFrames = 150,
+                InPointFrames = 60,
                 IsReversed = reversed,
                 Speed = speed,
             };
-            for (var t = clip.StartSeconds; t <= clip.EndSeconds; t += 0.25)
+            for (var t = clip.StartFrame; t <= clip.EndFrame; t += 15)
             {
-                var source = clip.GetSourceTimeSeconds(t);
-                Assert.Equal(t, clip.GetTimelineTimeSeconds(source), precision: 9);
+                var source = clip.GetSourceTimeSeconds(t, 30);
+                Assert.Equal(t, clip.GetTimelineFrame(source, 30));
             }
             // 範囲外の時刻は端に丸める。
-            Assert.Equal(clip.GetSourceTimeSeconds(clip.StartSeconds), clip.GetSourceTimeSeconds(-100));
-            Assert.Equal(clip.GetSourceTimeSeconds(clip.EndSeconds), clip.GetSourceTimeSeconds(1e9));
+            Assert.Equal(clip.GetSourceTimeSeconds(clip.StartFrame, 30), clip.GetSourceTimeSeconds(-100, 30));
+            Assert.Equal(clip.GetSourceTimeSeconds(clip.EndFrame, 30), clip.GetSourceTimeSeconds(1e9, 30));
         }
     }
 

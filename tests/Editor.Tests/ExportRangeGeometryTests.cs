@@ -11,33 +11,33 @@ namespace Editor.Tests;
 
 public sealed class ExportRangeGeometryTests
 {
-    private const double Pps = 10.0; // 10 px / 秒
+    private const double Pps = 10.0; // 10 px / フレーム
     private const double Header = 24.0;
 
     [Fact]
     public void FillRect_WidthIsEndMinusStart_NotEnd()
     {
-        // 開始 1.7s・終了 11.7s（実地確認のケース）。塗りは 17px から幅 100px。
-        // 旧実装は幅に 117px（終了位置）を渡し、13.4s まで塗っていた。
-        var (x, width) = ExportRangeGeometry.FillRect(1.7, 11.7, Pps);
+        // 開始 51f・終了 351f（旧 1.7s・11.7s @30fps、実地確認のケース）。塗りは 510px から幅 3000px。
+        // 旧実装は幅に終了位置を渡し、はみ出して塗っていた。
+        var (x, width) = ExportRangeGeometry.FillRect(51, 351, Pps);
 
-        Assert.Equal(17f, x, precision: 3);
-        Assert.Equal(100f, width, precision: 3);
+        Assert.Equal(510f, x, precision: 3);
+        Assert.Equal(3000f, width, precision: 3);
     }
 
     [Fact]
     public void FillRect_FromZero_WidthIsEnd()
     {
-        var (x, width) = ExportRangeGeometry.FillRect(0, 5.0, Pps);
+        var (x, width) = ExportRangeGeometry.FillRect(0, 150, Pps);
 
         Assert.Equal(0f, x);
-        Assert.Equal(50f, width);
+        Assert.Equal(1500f, width);
     }
 
     [Fact]
     public void FillRect_EmptyRange_WidthIsZero()
     {
-        var (_, width) = ExportRangeGeometry.FillRect(5.0, 5.0, Pps);
+        var (_, width) = ExportRangeGeometry.FillRect(150, 150, Pps);
 
         Assert.Equal(0f, width);
     }
@@ -57,7 +57,7 @@ public sealed class ExportRangeGeometryTests
     public void HitTest_OnInHandle_ReturnsIn()
     {
         var handle = ExportRangeGeometry.HitTestHandle(
-            posX: 17, posY: 5, startSeconds: 1.7, endSeconds: 11.7, Pps, Header);
+            posX: 510, posY: 5, startFrame: 51, endFrame: 351, Pps, Header);
 
         Assert.Equal(ExportRangeGeometry.RangeHandle.In, handle);
     }
@@ -66,7 +66,7 @@ public sealed class ExportRangeGeometryTests
     public void HitTest_OnOutHandle_ReturnsOut()
     {
         var handle = ExportRangeGeometry.HitTestHandle(
-            posX: 117, posY: 5, startSeconds: 1.7, endSeconds: 11.7, Pps, Header);
+            posX: 3510, posY: 5, startFrame: 51, endFrame: 351, Pps, Header);
 
         Assert.Equal(ExportRangeGeometry.RangeHandle.Out, handle);
     }
@@ -76,7 +76,7 @@ public sealed class ExportRangeGeometryTests
     {
         // クリップと重なる領域（ルーラーより下）では掴めない仕様。
         var handle = ExportRangeGeometry.HitTestHandle(
-            posX: 17, posY: Header + 10, startSeconds: 1.7, endSeconds: 11.7, Pps, Header);
+            posX: 510, posY: Header + 10, startFrame: 51, endFrame: 351, Pps, Header);
 
         Assert.Equal(ExportRangeGeometry.RangeHandle.None, handle);
     }
@@ -85,7 +85,7 @@ public sealed class ExportRangeGeometryTests
     public void HitTest_FarFromHandles_ReturnsNone()
     {
         var handle = ExportRangeGeometry.HitTestHandle(
-            posX: 60, posY: 5, startSeconds: 1.7, endSeconds: 11.7, Pps, Header);
+            posX: 1800, posY: 5, startFrame: 51, endFrame: 351, Pps, Header);
 
         Assert.Equal(ExportRangeGeometry.RangeHandle.None, handle);
     }
@@ -95,7 +95,7 @@ public sealed class ExportRangeGeometryTests
     {
         // 範囲が極端に狭く両ハンドルに当たる場合は中心に近い方。
         var handle = ExportRangeGeometry.HitTestHandle(
-            posX: 101, posY: 5, startSeconds: 10.0, endSeconds: 10.1, Pps, Header);
+            posX: 3030, posY: 5, startFrame: 300, endFrame: 303, Pps, Header);
 
         Assert.Equal(ExportRangeGeometry.RangeHandle.Out, handle);
     }

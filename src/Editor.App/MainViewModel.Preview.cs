@@ -86,7 +86,7 @@ public sealed partial class MainViewModel
     private Clip? FindVisualizationSourceClip()
     {
         var active = Project.Tracks.SelectMany(t => t.Clips)
-            .Where(c => c.IsActiveAt(PlayheadSeconds) && !string.IsNullOrEmpty(c.SourcePath))
+            .Where(c => c.IsActiveAt(PlayheadFrame) && !string.IsNullOrEmpty(c.SourcePath))
             .ToList();
         return active.FirstOrDefault(c => c.Kind == ClipKind.Audio)
             ?? active.FirstOrDefault(c => c.Kind == ClipKind.Video);
@@ -106,7 +106,7 @@ public sealed partial class MainViewModel
             _ = EnsureAnalysisAsync(clip);
             return null;
         }
-        var sourceTime = clip.GetSourceTimeSeconds(PlayheadSeconds);
+        var sourceTime = clip.GetSourceTimeSeconds(PlayheadFrame, Project.FrameRate);
         return _bandProvider.GetSpectrumBands(clip.Id, sourceTime, SpectrumBandCount, SpectrumLowHz, SpectrumHighHz);
     }
 
@@ -124,14 +124,14 @@ public sealed partial class MainViewModel
             _ = EnsureAnalysisAsync(clip);
             return null;
         }
-        var sourceTime = clip.GetSourceTimeSeconds(PlayheadSeconds);
+        var sourceTime = clip.GetSourceTimeSeconds(PlayheadFrame, Project.FrameRate);
         return _bandProvider.GetStereoWindow(clip.Id, sourceTime, LissajousWindowSeconds);
     }
 
     public Task<SKBitmap> RenderPreviewAsync(
-        double timeSeconds, (int Width, int Height)? maxDisplaySize = null,
+        double timelineFrame, (int Width, int Height)? maxDisplaySize = null,
         CancellationToken ct = default)
-        => _previewRenderer.RenderPreviewAsync(Project, timeSeconds, PreviewResolution, maxDisplaySize, ct);
+        => _previewRenderer.RenderPreviewAsync(Project, timelineFrame, PreviewResolution, maxDisplaySize, ct);
 
     public WaveformData? GetWaveform(string sourcePath)
         => Waveforms.TryGetValue(sourcePath, out var data) ? data : null;

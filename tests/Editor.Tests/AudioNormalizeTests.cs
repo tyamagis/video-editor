@@ -233,7 +233,7 @@ public sealed class AudioNormalizeTests
     [Fact]
     public void BuildClipFilter_NormalizeGain_AddsVolumeBeforeAtrim()
     {
-        var clip = new Clip { Kind = ClipKind.Audio, DurationSeconds = 1.0 };
+        var clip = new Clip { Kind = ClipKind.Audio, DurationFrames = 30 };
 
         var filter = AudioExportPlanner.BuildClipFilter(1, clip, 0, 1.0, 0, "a1", 1.7825);
 
@@ -244,7 +244,7 @@ public sealed class AudioNormalizeTests
     [Fact]
     public void BuildClipFilter_NormalizeGainOne_AddsNoVolumeFilter()
     {
-        var clip = new Clip { Kind = ClipKind.Audio, DurationSeconds = 1.0 };
+        var clip = new Clip { Kind = ClipKind.Audio, DurationFrames = 30 };
 
         var filter = AudioExportPlanner.BuildClipFilter(1, clip, 0, 1.0, 0, "a1");
 
@@ -257,7 +257,7 @@ public sealed class AudioNormalizeTests
         var clip = new Clip
         {
             Kind = ClipKind.Audio,
-            DurationSeconds = 1.0,
+            DurationFrames = 30,
             NoiseReductionEnabled = true,
             NoiseReductionStrength = 0.5
         };
@@ -293,14 +293,14 @@ public sealed class AudioNormalizeTests
         {
             Kind = ClipKind.Audio,
             SourcePath = path,
-            StartSeconds = 0,
-            DurationSeconds = 1.0,
+            StartFrame = 0,
+            DurationFrames = 30,
             NormalizeAudioEnabled = true,
             NormalizeTargetDb = -1.0
         });
         var planner = new AudioExportPlanner(new MediaProbe(new FfmpegSettings()), new PeakAnalyzer());
 
-        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 1.0, CancellationToken.None);
+        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 30, CancellationToken.None);
 
         Assert.Single(inputs);
         Assert.Equal("a1", mapLabel);
@@ -320,12 +320,12 @@ public sealed class AudioNormalizeTests
         {
             Kind = ClipKind.Audio,
             SourcePath = path,
-            StartSeconds = 0,
-            DurationSeconds = 1.0
+            StartFrame = 0,
+            DurationFrames = 30
         });
         var planner = new AudioExportPlanner(new MediaProbe(new FfmpegSettings()), new PeakAnalyzer());
 
-        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 1.0, CancellationToken.None);
+        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 30, CancellationToken.None);
 
         Assert.Single(inputs);
         Assert.DoesNotContain("volume=", inputs[0].Filter);
@@ -343,14 +343,14 @@ public sealed class AudioNormalizeTests
         {
             Kind = ClipKind.Audio,
             SourcePath = path,
-            StartSeconds = 0,
-            DurationSeconds = 1.0,
+            StartFrame = 0,
+            DurationFrames = 30,
             NormalizeAudioEnabled = true,
             NormalizeTargetDb = -1.0
         });
         var planner = new AudioExportPlanner(new MediaProbe(new FfmpegSettings()), new UnavailablePeakProvider());
 
-        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 1.0, CancellationToken.None);
+        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 30, CancellationToken.None);
 
         // ピークが測れなくても書き出しは止まらず、ゲイン無し（元の音量）で進む。
         Assert.Single(inputs);
@@ -368,7 +368,7 @@ public sealed class AudioNormalizeTests
         {
             Kind = ClipKind.Audio,
             SourcePath = "a.wav",
-            DurationSeconds = 2.0,
+            DurationFrames = 60,
             NormalizeAudioEnabled = true,
             NormalizeTargetDb = -3.0
         });
@@ -389,7 +389,7 @@ public sealed class AudioNormalizeTests
         {
             Kind = ClipKind.Audio,
             SourcePath = "a.wav",
-            DurationSeconds = 2.0,
+            DurationFrames = 60,
             NormalizeAudioEnabled = true,
             NormalizeTargetDb = -3.0
         });

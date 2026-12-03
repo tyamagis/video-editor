@@ -10,14 +10,26 @@ namespace Editor.App;
 
 public partial class LyricsImportDialog : Window
 {
-    public LyricsImportDialog(string fileName, double playheadSeconds)
+    private readonly bool _isLrc;
+
+    public LyricsImportDialog(string fileName, double playheadSeconds, bool isLrc = false)
     {
         InitializeComponent();
+        _isLrc = isLrc;
         FileNameText.Text = $"ファイル：{fileName}";
         StartBox.Text = playheadSeconds.ToString("F2", CultureInfo.InvariantCulture);
         IntervalBox.Text = "3";
         DurationBox.Text = "3";
         SkipEmptyCheck.IsChecked = true;
+        if (isLrc)
+        {
+            // LRC はタイムスタンプで配置するため、開始位置・間隔・空行スキップは使わない。
+            // 「1クリップの長さ」だけが最終行の長さとして使われる。
+            StartBox.IsEnabled = false;
+            IntervalBox.IsEnabled = false;
+            SkipEmptyCheck.IsEnabled = false;
+            NoteText.Text = "LRC形式です。各行はタイムスタンプの時刻に配置され、長さは次の行の開始までになります。「1クリップの長さ」は最終行の長さにだけ使われます。開始位置・配置間隔は使用しません。";
+        }
     }
 
     /// <summary>入力された設定。OK で閉じたときだけ有効。</summary>
@@ -25,6 +37,30 @@ public partial class LyricsImportDialog : Window
 
     private void OkButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isLrc)
+        {
+            // LRC では長さ（最終行用）だけを検証する。
+            if (!TryParseSeconds(DurationBox.Text, out var lrcDuration))
+            {
+                ShowError("1クリップの長さは数値（秒）で入力してください。");
+                return;
+            }
+            if (lrcDuration <= 0)
+            {
+                ShowError("1クリップの長さは 0 より大きい秒数にしてください。");
+                return;
+            }
+            Options = new LyricsImportOptions
+            {
+                StartSeconds = 0,
+                IntervalSeconds = 3,
+                ClipDurationSeconds = lrcDuration,
+                SkipEmptyLines = true
+            };
+            DialogResult = true;
+            return;
+        }
+
         if (!TryParseSeconds(StartBox.Text, out var start))
         {
             ShowError("開始位置は数値（秒）で入力してください。");

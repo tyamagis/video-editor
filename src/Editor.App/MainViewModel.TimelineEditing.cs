@@ -24,7 +24,7 @@ public sealed partial class MainViewModel
         // そうしないと分割されないのにアンドゥが1件積まれてしまう。
         var targets = Project.Tracks
             .SelectMany(t => t.Clips)
-            .Where(c => c.StartSeconds < PlayheadSeconds && PlayheadSeconds < c.EndSeconds)
+            .Where(c => c.StartFrame < PlayheadFrame && PlayheadFrame < c.EndFrame)
             .ToList();
         if (targets.Count == 0)
             return;
@@ -33,9 +33,9 @@ public sealed partial class MainViewModel
         var splitAny = false;
         foreach (var track in Project.Tracks)
         {
-            foreach (var clip in track.Clips.Where(c => c.IsActiveAt(PlayheadSeconds)).ToList())
+            foreach (var clip in track.Clips.Where(c => c.IsActiveAt(PlayheadFrame)).ToList())
             {
-                if (TimelineEditor.SplitClip(track, clip, PlayheadSeconds) is not null)
+                if (TimelineEditor.SplitClip(track, clip, PlayheadFrame) is not null)
                     splitAny = true;
             }
         }
@@ -135,7 +135,7 @@ public sealed partial class MainViewModel
         {
             // グループ全員を消す。各トラックで開始の遅い順に処理すると、同じトラックの
             // グループ内後続が先に消え、詰め量の二重計算を避けられる。
-            foreach (var member in ClipGroups.GetClips(Project, SelectedClip.GroupId).OrderByDescending(c => c.StartSeconds).ToList())
+            foreach (var member in ClipGroups.GetClips(Project, SelectedClip.GroupId).OrderByDescending(c => c.StartFrame).ToList())
                 TimelineEditor.RippleDeleteClip(Project, member, scope);
             StatusMessage = "グループをリップル削除しました（後続クリップが前に詰まります）。";
         }

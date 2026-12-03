@@ -73,7 +73,7 @@ public sealed partial class MainViewModel
     public IReadOnlyList<Clip> AudioSourceClips => Project.Tracks
         .SelectMany(t => t.Clips)
         .Where(c => !string.IsNullOrEmpty(c.SourcePath))
-        .OrderBy(c => c.StartSeconds)
+        .OrderBy(c => c.StartFrame)
         .ToList();
 
     /// <summary>クリップId から音源クリップの名前を返す。見つからなければその旨。</summary>
@@ -122,7 +122,7 @@ public sealed partial class MainViewModel
 
         BeginEdit();
         var parameter = NewAudioBindingParameter;
-        var (combine, min, max) = DefaultBindingRange(parameter, clip);
+        var (combine, min, max) = DefaultBindingRange(parameter, clip.Effects);
         var binding = new AudioBinding
         {
             ParameterName = parameter,
@@ -147,12 +147,14 @@ public sealed partial class MainViewModel
     /// パラメータごとのバインド既定値（合成方法・出力範囲）。拡大率は設計プランの例（100%〜112%）に合わせる。
     /// エフェクト量は Add 合成で、無音時は今の固定値、最大音量で種類の範囲の上限まで動く
     /// （無音時にキーフレーム値のままになるよう、出力範囲の下限を今の固定値にする）。
+    /// エフェクト一覧はクリップ・トラックのどちらでもよい（トラックエフェクト用バインドと共有する）。
     /// </summary>
-    private static (AudioBindCombine Combine, double Min, double Max) DefaultBindingRange(string parameter, Clip? clip)
+    internal static (AudioBindCombine Combine, double Min, double Max) DefaultBindingRange(
+        string parameter, IReadOnlyList<ClipEffect>? effects)
     {
-        if (clip is not null && TryParseEffectParameter(parameter, out var kind, out var field))
+        if (effects is not null && TryParseEffectParameter(parameter, out var kind, out var field))
         {
-            var effect = clip.Effects.FirstOrDefault(e => e.Kind == kind);
+            var effect = effects.FirstOrDefault(e => e.Kind == kind);
             var definition = EffectDefinitions.Get(kind);
             if (effect is not null && definition is not null)
             {
@@ -263,6 +265,7 @@ public sealed partial class MainViewModel
     {
         var sourceIds = Project.Tracks.SelectMany(t => t.Clips)
             .SelectMany(c => c.AudioBindings)
+            .Concat(Project.Tracks.SelectMany(t => t.AudioBindings))
             .Where(b => b.Enabled && !string.IsNullOrEmpty(b.SourceClipId))
             .Select(b => b.SourceClipId)
             .Concat(Project.Tracks.SelectMany(t => t.Clips)

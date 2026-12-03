@@ -205,11 +205,12 @@ public sealed class ReversePreviewChunkTests
     }
 
     [Fact]
-    public async Task VariableFrameRate_ProbeDetectsAndReverseMatchesDirectSeekWithoutChunk()
+    public async Task VariableFrameRate_ProbeDetectsAndReverseMatchesDirectSeekWithPtsChunk()
     {
         // VFR 素材：平均レート（3fps）が代表レートになり、VFR と判定されること。
-        // 逆再生の連続要求でもチャンクキャッシュは使われず（フレーム対応が
-        // 等間隔前提でずれるため）、毎回シークする従来経路で直接シークと一致すること。
+        // 逆再生の連続要求では PTS 索引のチャンクキャッシュが使われ（フレーム
+        // 対応は PTS で引くため等間隔前提に依存しない）、各時刻のフレームが
+        // 直接シークと画素一致すること。詳細な境界ケースは VfrPtsChunkTests。
         if (!await IsFfmpegAvailableAsync())
             return;
 
@@ -230,7 +231,9 @@ public sealed class ReversePreviewChunkTests
             Assert.NotNull(expected);
             Assert.Equal(expected!.Bgra, actual!.Bgra);
         }
-        Assert.Equal(0, source.ChunkCacheStats.Count);
+        // PTS チャンクが実際に読み込まれている（従来の毎回シークではない）。
+        Assert.True(source.ChunkCacheStats.Count >= 1);
+        Assert.True(source.ChunkCacheStats.Bytes > 0);
     }
 
     [Fact]

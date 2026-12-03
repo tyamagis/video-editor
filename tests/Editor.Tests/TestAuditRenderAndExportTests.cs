@@ -57,8 +57,8 @@ public sealed class TestAuditRenderAndExportTests
         {
             Name = "元",
             Kind = ClipKind.Video,
-            StartSeconds = 1,
-            DurationSeconds = 5
+            StartFrame = 30,
+            DurationFrames = 150
         };
         clip.Effects.Add(new ClipEffect { Kind = EffectKind.Blur, Amount = 0.5, Radius = 2 });
         clip.AudioBindings.Add(new AudioBinding { ParameterName = "Scale", SourceClipId = "a1" });

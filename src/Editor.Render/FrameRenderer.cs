@@ -1,6 +1,8 @@
 // フレーム描画（設計プラン 5章）。
-// 時刻 t のフレームを SkiaSharp で描く関数を1つだけ作る。
+// フレーム位置のフレームを SkiaSharp で描く関数を1つだけ作る。
 // プレビューと書き出しは同じ描画コードを使うため、表示の一致が保たれる。
+// 位置はフレームで受け取り、素材時刻（秒）への変換は GetSourceTimeSeconds の
+// メディア境界でのみ行う。
 // 映像フレームは Editor.Core の口（IVideoFrameSource / IStreamingFrameSource）経由で取得する。テキストはエフェクト無しなら直接描き、
 // エフェクト付きならフルフレームの透明オフスクリーンに描いてから
 // 映像クリップと同じエフェクト適用経路（DrawBitmapWithTransform）に通す。
@@ -12,11 +14,11 @@ using SkiaSharp;
 
 namespace Editor.Render;
 
-/// <summary>時刻 t のフレームを描く口。</summary>
+/// <summary>フレーム位置のフレームを描く口。</summary>
 public interface IFrameRenderer
 {
     Task<SKBitmap> RenderFrameAsync(
-        EditorProject project, double timeSeconds, int width, int height,
+        EditorProject project, double timelineFrame, int width, int height,
         CancellationToken ct = default);
 }
 
@@ -82,49 +84,97 @@ public sealed class TimelineFrameRenderer : IFrameRenderer
     }
 
     public async Task<SKBitmap> RenderFrameAsync(
-        EditorProject project, double timeSeconds, int width, int height,
+        EditorProject project, double timelineFrame, int width, int height,
         CancellationToken ct = default)
     {
         var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Black);
 
-        var states = TimelineEvaluator.EvaluateProject(project, timeSeconds, _bandProvider);
-        foreach (var state in states)
+        var states = TimelineEvaluator.EvaluateProject(project, timelineFrame, _bandProvider);
+
+        // トラック単位でグループ化して描く（段階D・D2）。states はトラック順に
+        // 並んでいるため、同じトラックの状態は連続する。トラックエフェクトが
+        // 無いトラックは従来どおり本体へ直接描く（ピクセル単位で従来と同一）。
+        // トラックエフェクトがあるトラックは、トラック内のクリップをまず
+        // 透明オフスクリーンへ合成し、トラックエフェクトを掛けてから本体へ
+        // 合成する（適用順序：クリップエフェクト → トラックエフェクト）。
+        // 音声トラックは映像を持たないため、トラックエフェクトの対象外
+        // （レターボックス等が無から描かれてしまうのを防ぐ）。
+        var activeEchoIds = new List<string>(states.Select(s => s.Clip.Id));
+        var index = 0;
+        while (index < states.Count)
         {
             ct.ThrowIfCancellationRequested();
-            var clip = state.Clip;
+            var track = states[index].Track;
+            var end = index + 1;
+            while (end < states.Count && ReferenceEquals(states[end].Track, track))
+                end++;
+            var group = states.GetRange(index, end - index);
+            index = end;
 
-            switch (clip.Kind)
+            var trackEffects = track is not null && track.Kind != TrackKind.Audio
+                ? TimelineEvaluator.EvaluateTrackEffects(track, timelineFrame, project, _bandProvider, project.FrameRate)
+                : Array.Empty<ClipEffect>();
+            if (track is null || trackEffects.Count == 0)
             {
-                case ClipKind.Video:
-                    await DrawVideoClipAsync(canvas, clip, state, timeSeconds, width, height, ct).ConfigureAwait(false);
-                    break;
-                case ClipKind.Image:
-                    DrawImageClip(canvas, clip, state, width, height);
-                    break;
-                case ClipKind.Text:
-                    TextClipRenderer.Draw(canvas, clip, state, width, height, _compositor);
-                    break;
-                case ClipKind.Visualization:
-                    VisualizationRenderer.DrawClip(canvas, clip, state, project, timeSeconds, width, height, _visualizationProvider);
-                    break;
-                case ClipKind.Audio:
-                    // 音声クリップは映像を持たない。
-                    break;
+                foreach (var state in group)
+                    await DrawStateAsync(canvas, state, project, timelineFrame, width, height, ct).ConfigureAwait(false);
+                continue;
             }
+
+            using var offscreen = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            using (var offCanvas = new SKCanvas(offscreen))
+            {
+                offCanvas.Clear(SKColors.Transparent);
+                foreach (var state in group)
+                    await DrawStateAsync(offCanvas, state, project, timelineFrame, width, height, ct).ConfigureAwait(false);
+            }
+            var timeSeconds = timelineFrame / FrameTime.EffectiveFrameRate(project.FrameRate);
+            _compositor.DrawTrackComposite(canvas, offscreen, track, trackEffects, timelineFrame, timeSeconds, width, height);
+            if (trackEffects.Any(e => e.Kind == EffectKind.Echo))
+                activeEchoIds.Add("trackfx:" + track.Id);
         }
 
         // このフレームで描かれなかったクリップのエコー履歴は捨てる
         // （クリップが途切れた後の再登場で古い残像が出ないようにする）。
         if (_echoHistory.Count > 0)
-            _echoHistory.PruneInactive(states.Select(s => s.Clip.Id));
+            _echoHistory.PruneInactive(activeEchoIds);
 
         return bitmap;
     }
 
+    /// <summary>評価済みクリップ1つをキャンバスへ描く（従来の RenderFrameAsync のクリップ単位の振り分けそのもの）。</summary>
+    private async Task DrawStateAsync(
+        SKCanvas canvas, EvaluatedClipState state, EditorProject project,
+        double timelineFrame, int width, int height, CancellationToken ct)
+    {
+        var clip = state.Clip;
+        switch (clip.Kind)
+        {
+            case ClipKind.Video:
+                await DrawVideoClipAsync(canvas, clip, state, timelineFrame, project.FrameRate, width, height, ct).ConfigureAwait(false);
+                break;
+            case ClipKind.Image:
+                DrawImageClip(canvas, clip, state, width, height);
+                break;
+            case ClipKind.Text:
+                TextClipRenderer.Draw(canvas, clip, state, width, height, _compositor);
+                break;
+            case ClipKind.Visualization:
+                VisualizationClipRenderer.Draw(canvas, clip, state, project, timelineFrame, width, height, _visualizationProvider, _compositor);
+                break;
+            case ClipKind.SolidColor:
+                DrawSolidColorClip(canvas, clip, state, width, height);
+                break;
+            case ClipKind.Audio:
+                // 音声クリップは映像を持たない。
+                break;
+        }
+    }
+
     private async Task DrawVideoClipAsync(
-        SKCanvas canvas, Clip clip, EvaluatedClipState state, double timeSeconds,
+        SKCanvas canvas, Clip clip, EvaluatedClipState state, double timelineFrame, int frameRate,
         int width, int height, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(clip.SourcePath))
@@ -132,10 +182,10 @@ public sealed class TimelineFrameRenderer : IFrameRenderer
 
         // 素材内の時刻は Clip.GetSourceTimeSeconds に統一する（速度・逆再生の両方を
         // 含む唯一の写像。プレビューと書き出しは同じここを通る）。
-        // 従来の順再生はトランジション区間でクリップ範囲外の時刻をフレーム取得側に
-        // 任せていたが、写像側で使用範囲に丸める方が安全（範囲外の時刻は端のフレームに
+        // 従来の順再生はトランジション区間でクリップ範囲外の位置をフレーム取得側に
+        // 任せていたが、写像側で使用範囲に丸める方が安全（範囲外の位置は端のフレームに
         // なる。ディゾルブ区間では端フレームが薄く重なるだけで、見た目の差はほぼ無い）。
-        var sourceTime = clip.GetSourceTimeSeconds(timeSeconds);
+        var sourceTime = clip.GetSourceTimeSeconds(timelineFrame, frameRate);
 
         // 素材の公称長を超えた時刻は素材の外。終端保持に最終フレームを
         // 引き延ばさせず、何も描かない（背景）。公称長の中で実フレームが
@@ -186,6 +236,27 @@ public sealed class TimelineFrameRenderer : IFrameRenderer
         var bitmap = new SKBitmap(new SKImageInfo(frame.Width, frame.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
         Marshal.Copy(frame.Bgra, 0, bitmap.GetPixels(), frame.Bgra.Length);
         return bitmap;
+    }
+
+    /// <summary>
+    /// 単色背景クリップ：プロジェクト解像度ぴったりの単色ビットマップを作り、
+    /// 画像クリップと同じ合成経路（DrawBitmapWithTransform）に通す。そのため
+    /// 位置・拡大率・回転・不透明度・ブレンド・色調補正・エフェクトが通常クリップと
+    /// 同じく効き、ビットマップがフレームと同サイズなので fit 倍率は 1 になる
+    /// （サイズはプロジェクト解像度に追従する）。色のアルファは FillColorHex が持ち、
+    /// クリップの不透明度は合成側でさらに掛かる（画像クリップと同じ規則）。
+    /// </summary>
+    private void DrawSolidColorClip(
+        SKCanvas canvas, Clip clip, EvaluatedClipState state, int width, int height)
+    {
+        using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        // 色のアルファも FillColorHex が持つため、RenderHelpers.ParseColor（第2引数の
+        // 不透明度でアルファを上書きする、可視化用の流儀）は使わず、hex をそのまま
+        // パースする。パースできない色は可視化と同じく白に倒す。
+        // SKBitmap.Erase は Premul バッファ向けにプリマルチプライして書く。
+        var color = SKColor.TryParse(clip.FillColorHex, out var parsed) ? parsed : SKColors.White;
+        bitmap.Erase(color);
+        _compositor.DrawBitmapWithTransform(canvas, bitmap, state, width, height);
     }
 
     private void DrawImageClip(

@@ -30,15 +30,15 @@ public sealed class EvaluatorTests
         }
     }
 
-    private static Clip MakeClip(double startSeconds = 0, double durationSeconds = 10)
-        => new() { StartSeconds = startSeconds, DurationSeconds = durationSeconds };
+    private static Clip MakeClip(long startFrame = 0, long durationFrames = 300)
+        => new() { StartFrame = startFrame, DurationFrames = durationFrames };
 
     /// <summary>
     /// 音源クリップ（audio）とバインド付きの対象クリップ（target）を持つプロジェクトを作る。
     /// target は "Scale" に Add 合成・Min 1.0・Max 1.12・20-80Hz のバインドを持つ。
     /// </summary>
     private static (EditorProject Project, Clip AudioClip, Clip TargetClip) CreateBindingSetup(
-        double audioStartSeconds = 0, double audioInPointSeconds = 0, double audioDurationSeconds = 10)
+        long audioStartFrame = 0, long audioInPointFrames = 0, long audioDurationFrames = 300)
     {
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Video, "V1");
@@ -48,9 +48,9 @@ public sealed class EvaluatorTests
             Id = "audio1",
             Kind = ClipKind.Audio,
             SourcePath = "C:\\music.mp3",
-            StartSeconds = audioStartSeconds,
-            InPointSeconds = audioInPointSeconds,
-            DurationSeconds = audioDurationSeconds
+            StartFrame = audioStartFrame,
+            InPointFrames = audioInPointFrames,
+            DurationFrames = audioDurationFrames
         };
         var target = MakeClip();
         target.AudioBindings.Add(new AudioBinding
@@ -75,7 +75,7 @@ public sealed class EvaluatorTests
     [Fact]
     public void EvaluateClip_NoKeyframes_ReturnsDefaults()
     {
-        var state = TimelineEvaluator.EvaluateClip(MakeClip(), 5.0);
+        var state = TimelineEvaluator.EvaluateClip(MakeClip(), 150);
 
         Assert.Equal(1.0, state.Opacity, 9);
         Assert.Equal(1.0, state.Scale, 9);
@@ -91,15 +91,15 @@ public sealed class EvaluatorTests
     [Fact]
     public void EvaluateClip_KeyframeOpacity_InterpolatesByLocalTime()
     {
-        // クリップ先頭 10 秒、Opacity 0 -> 1（相対 0〜2 秒）。
-        var clip = MakeClip(startSeconds: 10, durationSeconds: 5);
+        // クリップ先頭 300 フレーム、Opacity 0 -> 1（相対 0〜60 フレーム）。
+        var clip = MakeClip(startFrame: 300, durationFrames: 150);
         clip.EnsureTrack("Opacity").Keyframes.AddRange(
-            new[] { new Keyframe(0.0, 0.0), new Keyframe(2.0, 1.0) });
+            new[] { new Keyframe(0, 0.0), new Keyframe(60, 1.0) });
 
-        Assert.Equal(0.0, TimelineEvaluator.EvaluateClip(clip, 10.0).Opacity, 9);
-        Assert.Equal(0.5, TimelineEvaluator.EvaluateClip(clip, 11.0).Opacity, 9);
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(clip, 12.0).Opacity, 9);
-        Assert.Equal(0.0, TimelineEvaluator.EvaluateClip(clip, 9.0).Opacity, 9); // 開始より前は最初の値
+        Assert.Equal(0.0, TimelineEvaluator.EvaluateClip(clip, 300).Opacity, 9);
+        Assert.Equal(0.5, TimelineEvaluator.EvaluateClip(clip, 330).Opacity, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(clip, 360).Opacity, 9);
+        Assert.Equal(0.0, TimelineEvaluator.EvaluateClip(clip, 270).Opacity, 9); // 開始より前は最初の値
     }
 
     [Fact]
@@ -107,9 +107,9 @@ public sealed class EvaluatorTests
     {
         var clip = MakeClip();
         clip.EnsureTrack("Scale").Keyframes.AddRange(
-            new[] { new Keyframe(0.0, 1.0), new Keyframe(4.0, 2.0) });
+            new[] { new Keyframe(0, 1.0), new Keyframe(120, 2.0) });
 
-        Assert.Equal(1.5, TimelineEvaluator.EvaluateClip(clip, 2.0).Scale, 9);
+        Assert.Equal(1.5, TimelineEvaluator.EvaluateClip(clip, 60).Scale, 9);
     }
 
     [Fact]
@@ -117,8 +117,8 @@ public sealed class EvaluatorTests
     {
         var clip = MakeClip();
 
-        Assert.Equal(0.5, TimelineEvaluator.EvaluateClip(clip, 1.0, 0.5).Opacity, 9);
-        Assert.Equal(0.25, TimelineEvaluator.EvaluateClip(clip, 1.0, 0.25).Opacity, 9);
+        Assert.Equal(0.5, TimelineEvaluator.EvaluateClip(clip, 30, 0.5).Opacity, 9);
+        Assert.Equal(0.25, TimelineEvaluator.EvaluateClip(clip, 30, 0.25).Opacity, 9);
     }
 
     [Fact]
@@ -126,8 +126,8 @@ public sealed class EvaluatorTests
     {
         var clip = MakeClip();
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(clip, 1.0, 2.0).Opacity, 9);
-        Assert.Equal(0.0, TimelineEvaluator.EvaluateClip(clip, 1.0, -1.0).Opacity, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(clip, 30, 2.0).Opacity, 9);
+        Assert.Equal(0.0, TimelineEvaluator.EvaluateClip(clip, 30, -1.0).Opacity, 9);
     }
 
     // ---- EvaluateClip：エフェクトのキーフレーム ----
@@ -140,7 +140,7 @@ public sealed class EvaluatorTests
         clip.Effects.Add(new ClipEffect { Kind = EffectKind.Blur, Amount = 8 });
         clip.Effects.Add(new ClipEffect { Kind = EffectKind.Glow, Amount = 0.5, Radius = 16 });
 
-        var state = TimelineEvaluator.EvaluateClip(clip, 3.0);
+        var state = TimelineEvaluator.EvaluateClip(clip, 90);
 
         Assert.Equal(2, state.Effects.Count);
         Assert.Equal(8.0, state.Effects[0].Amount, 9);
@@ -151,15 +151,15 @@ public sealed class EvaluatorTests
     [Fact]
     public void EvaluateClip_EffectAmountKeyframe_InterpolatesByLocalTime()
     {
-        // ブラー半径 0 -> 100（相対 0〜2 秒）。時刻はクリップ先頭からの相対秒で評価する。
-        var clip = MakeClip(startSeconds: 10, durationSeconds: 5);
+        // ブラー半径 0 -> 100（相対 0〜60 フレーム）。位置はクリップ先頭からの相対フレームで評価する。
+        var clip = MakeClip(startFrame: 300, durationFrames: 150);
         clip.Effects.Add(new ClipEffect { Kind = EffectKind.Blur, Amount = 8 });
         clip.EnsureTrack("Effect:Blur.Amount").Keyframes.AddRange(
-            new[] { new Keyframe(0.0, 0.0), new Keyframe(2.0, 100.0) });
+            new[] { new Keyframe(0, 0.0), new Keyframe(60, 100.0) });
 
-        Assert.Equal(0.0, TimelineEvaluator.EvaluateClip(clip, 10.0).Effects[0].Amount, 9);
-        Assert.Equal(50.0, TimelineEvaluator.EvaluateClip(clip, 11.0).Effects[0].Amount, 9);
-        Assert.Equal(100.0, TimelineEvaluator.EvaluateClip(clip, 12.0).Effects[0].Amount, 9);
+        Assert.Equal(0.0, TimelineEvaluator.EvaluateClip(clip, 300).Effects[0].Amount, 9);
+        Assert.Equal(50.0, TimelineEvaluator.EvaluateClip(clip, 330).Effects[0].Amount, 9);
+        Assert.Equal(100.0, TimelineEvaluator.EvaluateClip(clip, 360).Effects[0].Amount, 9);
     }
 
     [Fact]
@@ -169,9 +169,9 @@ public sealed class EvaluatorTests
         var clip = MakeClip();
         clip.Effects.Add(new ClipEffect { Kind = EffectKind.Glow, Amount = 0.5, Radius = 16 });
         clip.EnsureTrack("Effect:Glow.Radius").Keyframes.AddRange(
-            new[] { new Keyframe(0.0, 16.0), new Keyframe(4.0, 100.0) });
+            new[] { new Keyframe(0, 16.0), new Keyframe(120, 100.0) });
 
-        var state = TimelineEvaluator.EvaluateClip(clip, 2.0);
+        var state = TimelineEvaluator.EvaluateClip(clip, 60);
 
         Assert.Equal(0.5, state.Effects[0].Amount, 9);
         Assert.Equal(58.0, state.Effects[0].Radius, 9);
@@ -183,9 +183,9 @@ public sealed class EvaluatorTests
         // キーフレーム値が種類の範囲を超えていても、評価時に丸める。
         var clip = MakeClip();
         clip.Effects.Add(new ClipEffect { Kind = EffectKind.Glow, Amount = 0.5 });
-        clip.EnsureTrack("Effect:Glow.Amount").Keyframes.Add(new Keyframe(0.0, 5.0));
+        clip.EnsureTrack("Effect:Glow.Amount").Keyframes.Add(new Keyframe(0, 5.0));
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(clip, 0.0).Effects[0].Amount, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(clip, 0).Effects[0].Amount, 9);
     }
 
     [Fact]
@@ -195,9 +195,9 @@ public sealed class EvaluatorTests
         var clip = MakeClip();
         var effect = new ClipEffect { Kind = EffectKind.Blur, Amount = 8 };
         clip.Effects.Add(effect);
-        clip.EnsureTrack("Effect:Blur.Amount").Keyframes.Add(new Keyframe(0.0, 40.0));
+        clip.EnsureTrack("Effect:Blur.Amount").Keyframes.Add(new Keyframe(0, 40.0));
 
-        Assert.Equal(40.0, TimelineEvaluator.EvaluateClip(clip, 0.0).Effects[0].Amount, 9);
+        Assert.Equal(40.0, TimelineEvaluator.EvaluateClip(clip, 0).Effects[0].Amount, 9);
         Assert.Equal(8.0, effect.Amount, 9);
     }
 
@@ -217,7 +217,7 @@ public sealed class EvaluatorTests
         var (project, _, target) = CreateBindingSetup();
         var audio = new FixedEnergyProvider(0.5); // 写像値は 1.06、Min からの変化分 +0.06
 
-        var state = TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio);
+        var state = TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio);
 
         Assert.Equal(1.06, state.Scale, 9);
     }
@@ -228,7 +228,7 @@ public sealed class EvaluatorTests
         var (project, _, target) = CreateBindingSetup();
         var audio = new FixedEnergyProvider(0.0);
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Scale, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Scale, 9);
     }
 
     [Fact]
@@ -237,7 +237,7 @@ public sealed class EvaluatorTests
         var (project, _, target) = CreateBindingSetup();
         var audio = new FixedEnergyProvider(1.0);
 
-        Assert.Equal(1.12, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Scale, 9);
+        Assert.Equal(1.12, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Scale, 9);
     }
 
     [Fact]
@@ -247,7 +247,7 @@ public sealed class EvaluatorTests
         target.AudioBindings[0].Enabled = false;
         var audio = new FixedEnergyProvider(1.0);
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Scale, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Scale, 9);
         Assert.Empty(audio.Calls);
     }
 
@@ -261,7 +261,7 @@ public sealed class EvaluatorTests
         target.AudioBindings[0].MaxValue = 10.0;
         var audio = new FixedEnergyProvider(1.0);
 
-        var state = TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio);
+        var state = TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio);
 
         Assert.Equal(1.0, state.Scale, 9);
         Assert.Equal(1.0, state.Opacity, 9); // Opacity は 11.0 になるが 0〜1 に丸められる
@@ -271,22 +271,22 @@ public sealed class EvaluatorTests
     public void Binding_Multiply_ScalesKeyframeValue()
     {
         var (project, _, target) = CreateBindingSetup();
-        target.EnsureTrack("Scale").Keyframes.Add(new Keyframe(0.0, 2.0));
+        target.EnsureTrack("Scale").Keyframes.Add(new Keyframe(0, 2.0));
         target.AudioBindings[0].Combine = AudioBindCombine.Multiply;
         var audio = new FixedEnergyProvider(1.0); // 写像値 1.12
 
-        Assert.Equal(2.24, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Scale, 9);
+        Assert.Equal(2.24, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Scale, 9);
     }
 
     [Fact]
     public void Binding_Override_ReplacesKeyframeValue()
     {
         var (project, _, target) = CreateBindingSetup();
-        target.EnsureTrack("Scale").Keyframes.Add(new Keyframe(0.0, 2.0));
+        target.EnsureTrack("Scale").Keyframes.Add(new Keyframe(0, 2.0));
         target.AudioBindings[0].Combine = AudioBindCombine.Override;
         var audio = new FixedEnergyProvider(0.5); // 写像値 1.06
 
-        Assert.Equal(1.06, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Scale, 9);
+        Assert.Equal(1.06, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Scale, 9);
     }
 
     [Fact]
@@ -308,7 +308,7 @@ public sealed class EvaluatorTests
         var audio = new FixedEnergyProvider(0.5);
 
         // 1.0 + 0.06 + 5.0
-        Assert.Equal(6.06, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Scale, 9);
+        Assert.Equal(6.06, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Scale, 9);
     }
 
     [Fact]
@@ -320,7 +320,7 @@ public sealed class EvaluatorTests
         target.AudioBindings[0].MaxValue = 90.0;
         var audio = new FixedEnergyProvider(0.5); // 写像値 45
 
-        Assert.Equal(45.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).RotationDegrees, 9);
+        Assert.Equal(45.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).RotationDegrees, 9);
     }
 
     [Fact]
@@ -328,7 +328,7 @@ public sealed class EvaluatorTests
     {
         var (project, _, target) = CreateBindingSetup();
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, null).Scale, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, null).Scale, 9);
     }
 
     [Fact]
@@ -337,7 +337,7 @@ public sealed class EvaluatorTests
         var (_, _, target) = CreateBindingSetup();
         var audio = new FixedEnergyProvider(1.0);
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, null, audio).Scale, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, null, audio).Scale, 9);
         Assert.Empty(audio.Calls);
     }
 
@@ -348,7 +348,7 @@ public sealed class EvaluatorTests
         target.AudioBindings[0].SourceClipId = "not-exist";
         var audio = new FixedEnergyProvider(1.0);
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Scale, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Scale, 9);
         Assert.Empty(audio.Calls);
     }
 
@@ -359,35 +359,35 @@ public sealed class EvaluatorTests
         audioClip.SourcePath = string.Empty;
         var audio = new FixedEnergyProvider(1.0);
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Scale, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Scale, 9);
         Assert.Empty(audio.Calls);
     }
 
     [Fact]
     public void Binding_SourceNotPlayingAtTime_IsIgnored()
     {
-        // 音源クリップは [10, 12) の区間だけ流れる。
-        var (project, _, target) = CreateBindingSetup(audioStartSeconds: 10, audioDurationSeconds: 2);
+        // 音源クリップは [300, 360) フレームの区間だけ流れる。
+        var (project, _, target) = CreateBindingSetup(audioStartFrame: 300, audioDurationFrames: 60);
         var audio = new FixedEnergyProvider(0.5);
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Scale, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Scale, 9);
         Assert.Empty(audio.Calls);
 
         // 音源が流れている時刻では適用される。
-        Assert.Equal(1.06, TimelineEvaluator.EvaluateClip(target, 11.0, 1.0, project, audio).Scale, 9);
+        Assert.Equal(1.06, TimelineEvaluator.EvaluateClip(target, 330, 1.0, project, audio).Scale, 9);
         Assert.Single(audio.Calls);
     }
 
     [Fact]
     public void Binding_ConvertsTimelineTimeToSourceTime()
     {
-        // 音源はタイムライン 5 秒から、素材内 2 秒の位置から流れる。
-        // タイムライン時刻 7 秒 -> 素材内時刻 2 + (7 - 5) = 4 秒。
+        // 音源はタイムライン 150 フレーム（5秒）から、素材内 2 秒の位置から流れる。
+        // タイムライン 210 フレーム（7秒）-> 素材内時刻 2 + (7 - 5) = 4 秒。
         var (project, _, target) = CreateBindingSetup(
-            audioStartSeconds: 5, audioInPointSeconds: 2, audioDurationSeconds: 10);
+            audioStartFrame: 150, audioInPointFrames: 60, audioDurationFrames: 300);
         var audio = new FixedEnergyProvider(0.5);
 
-        TimelineEvaluator.EvaluateClip(target, 7.0, 1.0, project, audio);
+        TimelineEvaluator.EvaluateClip(target, 210, 1.0, project, audio);
 
         var call = Assert.Single(audio.Calls);
         Assert.Equal("audio1", call.ClipId);
@@ -423,9 +423,9 @@ public sealed class EvaluatorTests
         var (project, _, target) = CreateEffectBindingSetup();
         var audio = new FixedEnergyProvider(0.5); // 写像値 0.75、Min からの変化分 +0.25
 
-        Assert.Equal(0.75, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Effects[0].Amount, 9);
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, new FixedEnergyProvider(1.0)).Effects[0].Amount, 9);
-        Assert.Equal(0.5, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, new FixedEnergyProvider(0.0)).Effects[0].Amount, 9);
+        Assert.Equal(0.75, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Effects[0].Amount, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, new FixedEnergyProvider(1.0)).Effects[0].Amount, 9);
+        Assert.Equal(0.5, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, new FixedEnergyProvider(0.0)).Effects[0].Amount, 9);
     }
 
     [Fact]
@@ -433,34 +433,34 @@ public sealed class EvaluatorTests
     {
         // キーフレームの基本値 0.2 に、バインドの変化分 +0.5（エネルギー 1.0）を足す。
         var (project, _, target) = CreateEffectBindingSetup();
-        target.EnsureTrack("Effect:Glow.Amount").Keyframes.Add(new Keyframe(0.0, 0.2));
+        target.EnsureTrack("Effect:Glow.Amount").Keyframes.Add(new Keyframe(0, 0.2));
         var audio = new FixedEnergyProvider(1.0);
 
-        Assert.Equal(0.7, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Effects[0].Amount, 9);
+        Assert.Equal(0.7, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Effects[0].Amount, 9);
     }
 
     [Fact]
     public void Binding_EffectAmount_Override_ReplacesKeyframeValue()
     {
         var (project, _, target) = CreateEffectBindingSetup();
-        target.EnsureTrack("Effect:Glow.Amount").Keyframes.Add(new Keyframe(0.0, 0.2));
+        target.EnsureTrack("Effect:Glow.Amount").Keyframes.Add(new Keyframe(0, 0.2));
         target.AudioBindings[1].Combine = AudioBindCombine.Override;
         var audio = new FixedEnergyProvider(0.5); // 写像値 0.75
 
-        Assert.Equal(0.75, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Effects[0].Amount, 9);
+        Assert.Equal(0.75, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Effects[0].Amount, 9);
     }
 
     [Fact]
     public void Binding_EffectAmount_Multiply_ScalesKeyframeValue()
     {
         var (project, _, target) = CreateEffectBindingSetup();
-        target.EnsureTrack("Effect:Glow.Amount").Keyframes.Add(new Keyframe(0.0, 0.5));
+        target.EnsureTrack("Effect:Glow.Amount").Keyframes.Add(new Keyframe(0, 0.5));
         target.AudioBindings[1].Combine = AudioBindCombine.Multiply;
         target.AudioBindings[1].MinValue = 1.0;
         target.AudioBindings[1].MaxValue = 2.0;
         var audio = new FixedEnergyProvider(1.0); // 写像値 2.0
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Effects[0].Amount, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Effects[0].Amount, 9);
     }
 
     [Fact]
@@ -468,12 +468,12 @@ public sealed class EvaluatorTests
     {
         // Add で範囲を超えても（0.9 + 1.0 = 1.9）、Glow の上限 1.0 に丸める。
         var (project, _, target) = CreateEffectBindingSetup();
-        target.EnsureTrack("Effect:Glow.Amount").Keyframes.Add(new Keyframe(0.0, 0.9));
+        target.EnsureTrack("Effect:Glow.Amount").Keyframes.Add(new Keyframe(0, 0.9));
         target.AudioBindings[1].MinValue = 0.0;
         target.AudioBindings[1].MaxValue = 1.0;
         var audio = new FixedEnergyProvider(1.0);
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Effects[0].Amount, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Effects[0].Amount, 9);
 
         // Override で下限を下回っても（写像値 -1.0）、0.0 に丸める。
         target.AudioBindings[1].Combine = AudioBindCombine.Override;
@@ -481,7 +481,7 @@ public sealed class EvaluatorTests
         target.AudioBindings[1].MaxValue = 2.0;
         var silent = new FixedEnergyProvider(0.0);
 
-        Assert.Equal(0.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, silent).Effects[0].Amount, 9);
+        Assert.Equal(0.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, silent).Effects[0].Amount, 9);
     }
 
     [Fact]
@@ -494,7 +494,7 @@ public sealed class EvaluatorTests
         target.AudioBindings[1].MaxValue = 100.0;
         var audio = new FixedEnergyProvider(0.5); // 写像値 58、変化分 +42
 
-        var state = TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio);
+        var state = TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio);
 
         Assert.Equal(0.5, state.Effects[0].Amount, 9);
         Assert.Equal(58.0, state.Effects[0].Radius, 9);
@@ -509,7 +509,7 @@ public sealed class EvaluatorTests
         target.AudioBindings[1].ParameterName = "Effect:Blur.Amount";
         var audio = new FixedEnergyProvider(1.0);
 
-        var state = TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio);
+        var state = TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio);
 
         Assert.Equal(0.5, state.Effects[0].Amount, 9);
         Assert.Single(audio.Calls);
@@ -523,7 +523,7 @@ public sealed class EvaluatorTests
         target.AudioBindings[1].Enabled = false;
         var audio = new FixedEnergyProvider(1.0);
 
-        Assert.Equal(0.5, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Effects[0].Amount, 9);
+        Assert.Equal(0.5, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Effects[0].Amount, 9);
         Assert.Single(audio.Calls);
     }
 
@@ -535,7 +535,7 @@ public sealed class EvaluatorTests
         var effect = target.Effects[0];
         var audio = new FixedEnergyProvider(1.0);
 
-        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, audio).Effects[0].Amount, 9);
+        Assert.Equal(1.0, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, audio).Effects[0].Amount, 9);
         Assert.Equal(0.5, effect.Amount, 9);
     }
 
@@ -544,7 +544,7 @@ public sealed class EvaluatorTests
     {
         var (project, _, target) = CreateEffectBindingSetup();
 
-        Assert.Equal(0.5, TimelineEvaluator.EvaluateClip(target, 5.0, 1.0, project, null).Effects[0].Amount, 9);
+        Assert.Equal(0.5, TimelineEvaluator.EvaluateClip(target, 150, 1.0, project, null).Effects[0].Amount, 9);
     }
 
     [Fact]
@@ -573,49 +573,49 @@ public sealed class EvaluatorTests
     [Fact]
     public void GetEffectiveTransitionDuration_AdjacentClips_ReturnsDuration()
     {
-        var prev = MakeClip(0, 2);
-        var next = MakeClip(2, 2);
-        next.TransitionDurationSeconds = 1.0;
+        var prev = MakeClip(0, 60);
+        var next = MakeClip(60, 60);
+        next.TransitionDurationFrames = 30;
 
-        Assert.Equal(1.0, TimelineEvaluator.GetEffectiveTransitionDuration(prev, next), 9);
+        Assert.Equal(30, TimelineEvaluator.GetEffectiveTransitionDuration(prev, next));
     }
 
     [Fact]
     public void GetEffectiveTransitionDuration_GapOrOverlap_ReturnsZero()
     {
-        Assert.Equal(0.0, TimelineEvaluator.GetEffectiveTransitionDuration(MakeClip(0, 2), MakeClip(3, 2)), 9);
-        Assert.Equal(0.0, TimelineEvaluator.GetEffectiveTransitionDuration(MakeClip(0, 3), MakeClip(2, 2)), 9);
+        Assert.Equal(0, TimelineEvaluator.GetEffectiveTransitionDuration(MakeClip(0, 60), MakeClip(90, 60)));
+        Assert.Equal(0, TimelineEvaluator.GetEffectiveTransitionDuration(MakeClip(0, 90), MakeClip(60, 60)));
     }
 
     [Fact]
     public void GetEffectiveTransitionDuration_ZeroOrNegativeDuration_ReturnsZero()
     {
-        var prev = MakeClip(0, 2);
-        var next = MakeClip(2, 2);
-        next.TransitionDurationSeconds = 0.0;
+        var prev = MakeClip(0, 60);
+        var next = MakeClip(60, 60);
+        next.TransitionDurationFrames = 0;
 
-        Assert.Equal(0.0, TimelineEvaluator.GetEffectiveTransitionDuration(prev, next), 9);
+        Assert.Equal(0, TimelineEvaluator.GetEffectiveTransitionDuration(prev, next));
 
-        next.TransitionDurationSeconds = -1.0;
-        Assert.Equal(0.0, TimelineEvaluator.GetEffectiveTransitionDuration(prev, next), 9);
+        next.TransitionDurationFrames = -30;
+        Assert.Equal(0, TimelineEvaluator.GetEffectiveTransitionDuration(prev, next));
     }
 
     [Fact]
     public void GetEffectiveTransitionDuration_ClampedByShorterClip()
     {
-        // 両クリップ 0.3 秒、指定 5 秒 -> 2 倍の 0.6 秒に丸められる。
-        var prev = MakeClip(0, 0.3);
-        var next = MakeClip(0.3, 0.3);
-        next.TransitionDurationSeconds = 5.0;
+        // 両クリップ 9 フレーム、指定 150 フレーム -> 2 倍の 18 フレームに丸められる。
+        var prev = MakeClip(0, 9);
+        var next = MakeClip(9, 9);
+        next.TransitionDurationFrames = 150;
 
-        Assert.Equal(0.6, TimelineEvaluator.GetEffectiveTransitionDuration(prev, next), 9);
+        Assert.Equal(18, TimelineEvaluator.GetEffectiveTransitionDuration(prev, next));
 
-        // 片方だけ短い場合は短い方で決まる（0.4 秒 -> 0.8 秒）。
-        prev = MakeClip(0, 0.4);
-        next = MakeClip(0.4, 10);
-        next.TransitionDurationSeconds = 5.0;
+        // 片方だけ短い場合は短い方で決まる（12 フレーム -> 24 フレーム）。
+        prev = MakeClip(0, 12);
+        next = MakeClip(12, 300);
+        next.TransitionDurationFrames = 150;
 
-        Assert.Equal(0.8, TimelineEvaluator.GetEffectiveTransitionDuration(prev, next), 9);
+        Assert.Equal(24, TimelineEvaluator.GetEffectiveTransitionDuration(prev, next));
     }
 
     // ---- EvaluateProject ----
@@ -627,10 +627,10 @@ public sealed class EvaluatorTests
         var visible = project.AddTrack(TrackKind.Video, "V1");
         var hidden = project.AddTrack(TrackKind.Video, "V2");
         hidden.IsVisible = false;
-        visible.Clips.Add(MakeClip(0, 10));
-        hidden.Clips.Add(MakeClip(0, 10));
+        visible.Clips.Add(MakeClip(0, 300));
+        hidden.Clips.Add(MakeClip(0, 300));
 
-        var states = TimelineEvaluator.EvaluateProject(project, 5.0);
+        var states = TimelineEvaluator.EvaluateProject(project, 150);
 
         Assert.Single(states);
     }
@@ -640,12 +640,12 @@ public sealed class EvaluatorTests
     {
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Video, "V1");
-        track.Clips.Add(MakeClip(0, 2));
-        track.Clips.Add(MakeClip(5, 2));
+        track.Clips.Add(MakeClip(0, 60));
+        track.Clips.Add(MakeClip(150, 60));
 
-        Assert.Empty(TimelineEvaluator.EvaluateProject(project, 3.0));
-        Assert.Single(TimelineEvaluator.EvaluateProject(project, 1.0));
-        Assert.Single(TimelineEvaluator.EvaluateProject(project, 6.0));
+        Assert.Empty(TimelineEvaluator.EvaluateProject(project, 90));
+        Assert.Single(TimelineEvaluator.EvaluateProject(project, 30));
+        Assert.Single(TimelineEvaluator.EvaluateProject(project, 180));
     }
 
     [Fact]
@@ -654,12 +654,12 @@ public sealed class EvaluatorTests
         var project = new EditorProject();
         var lower = project.AddTrack(TrackKind.Video, "V1");
         var upper = project.AddTrack(TrackKind.Video, "V2");
-        var lowerClip = MakeClip(0, 10);
-        var upperClip = MakeClip(0, 10);
+        var lowerClip = MakeClip(0, 300);
+        var upperClip = MakeClip(0, 300);
         lower.Clips.Add(lowerClip);
         upper.Clips.Add(upperClip);
 
-        var states = TimelineEvaluator.EvaluateProject(project, 5.0);
+        var states = TimelineEvaluator.EvaluateProject(project, 150);
 
         Assert.Equal(2, states.Count);
         Assert.Same(lowerClip, states[0].Clip);
@@ -669,35 +669,35 @@ public sealed class EvaluatorTests
     [Fact]
     public void EvaluateProject_Dissolve_FadesInNextClip()
     {
-        // クリップA [0,2)、クリップB [2,4)・Dissolve 1.0 秒。フェード区間は [1.5, 2.5]。
+        // クリップA [0,60)、クリップB [60,120)・Dissolve 30 フレーム。フェード区間は [45, 75]。
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Video, "V1");
-        var clipA = MakeClip(0, 2);
-        var clipB = MakeClip(2, 2);
+        var clipA = MakeClip(0, 60);
+        var clipB = MakeClip(60, 60);
         clipB.TransitionKind = TransitionKind.Dissolve;
-        clipB.TransitionDurationSeconds = 1.0;
+        clipB.TransitionDurationFrames = 30;
         track.Clips.Add(clipA);
         track.Clips.Add(clipB);
 
         // 境界のちょうど真ん中：B は 0.5 までフェードイン。A はそのまま 1.0。
-        var atBoundary = TimelineEvaluator.EvaluateProject(project, 2.0);
+        var atBoundary = TimelineEvaluator.EvaluateProject(project, 60);
         Assert.Equal(2, atBoundary.Count);
         Assert.Equal(1.0, atBoundary[0].Opacity, 9);
         Assert.Equal(0.5, atBoundary[1].Opacity, 9);
 
         // フェード区間の入口付近：B は 0.1 までフェードイン。
-        var atFadeStart = TimelineEvaluator.EvaluateProject(project, 1.6);
+        var atFadeStart = TimelineEvaluator.EvaluateProject(project, 48);
         Assert.Equal(2, atFadeStart.Count);
         Assert.Equal(0.1, atFadeStart[1].Opacity, 9);
 
         // フェード区間の後：B は 1.0、A は区間外で含まれない。
-        var afterFade = TimelineEvaluator.EvaluateProject(project, 2.6);
+        var afterFade = TimelineEvaluator.EvaluateProject(project, 78);
         var onlyB = Assert.Single(afterFade);
         Assert.Same(clipB, onlyB.Clip);
         Assert.Equal(1.0, onlyB.Opacity, 9);
 
         // フェード区間の前：B は含まれない。
-        var beforeFade = TimelineEvaluator.EvaluateProject(project, 1.4);
+        var beforeFade = TimelineEvaluator.EvaluateProject(project, 42);
         var onlyA = Assert.Single(beforeFade);
         Assert.Same(clipA, onlyA.Clip);
     }

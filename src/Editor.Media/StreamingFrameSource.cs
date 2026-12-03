@@ -14,12 +14,21 @@
 // まとめてデコードしてメモリにキャッシュし、以後は区間内をキャッシュから返す。
 // 大きく後退するスクラブ（1ステップが上限超）でも、後退が続いていると分かった時点で
 // チャンク読み込みに切り替える（単発の大きなシークでは読み込まない。ShouldLoadChunk 参照）。
-// VFR 素材では「フレーム番号 = 時刻 × fps」の等間隔前提が成り立たず、チャンク内の
-// フレーム対応が時刻からずれていくため、チャンクキャッシュを使わない（毎回シーク
-// し直す従来経路は ffmpeg が PTS で探すので時刻どおりのフレームが返る）。
-// チャンクはフレーム番号で揃え（開始フレーム番号はチャンク長の倍数）、デコード開始は
-// 半フレーム分だけ手前にずらす。これにより、チャンク内フレームの画素は「その時刻へ
-// 直接シークして最初に返るフレーム」と一致する（テストで担保する）。
+// VFR 素材では「フレーム番号 = 時刻 × fps」の等間隔前提が成り立たないため、
+// チャンクの組み立て方を変える：デコードに -fps_mode passthrough を付けて
+// 素材フレームを間引き・複製なしでそのまま出し、同じデコード実行の showinfo
+// ログから各フレームの PTS を拾って索引にする（showinfo の pts_time は
+// シーク起点からの相対値なので、-ss の値を足して素材時刻に戻す）。要求への
+// 応答は「実効シーク時刻以上の最初の PTS のフレーム」で、直接シークの意味論と
+// 一致する。チャンクの範囲は CFR と同じ発想で「窓」に揃える：窓幅は
+// バイト上限ぶんのフレーム数を平均フレームレートで割った時間で、逆再生は
+// 窓の上端から入って下端へ進むため、窓内は1回のデコードで賄える。
+// 要求位置からアドホックに読み始めると、デコード開始の半フレーム手前まで
+// しか戻れないチャンクをステップごとに読み直すことになり、毎回シークする
+// 従来経路より遅くなる（実測で確認した）。
+// CFR のチャンクはフレーム番号で揃え（開始フレーム番号はチャンク長の倍数）、
+// デコード開始は半フレーム分だけ手前にずらす。これにより、チャンク内フレームの
+// 画素は「その時刻へ直接シークして最初に返るフレーム」と一致する（テストで担保する）。
 // キャッシュは素材の身元（SourceIdentity）で照合し、上限（バイト数）を超えたら
 // 最も古く使ったチャンクから捨てる。
 //
@@ -85,6 +94,14 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
     private const double MaxReverseStepSeconds = 1.5;
 
     /// <summary>
+    /// VFR チャンクの PTS 照合の許容誤差（秒）。デコード開始時刻をミリ秒グリッドに
+    /// 揃えるため、PTS の復元誤差は時刻ベース量子化（µs〜サブms 級）と showinfo の
+    /// 表示精度（µs 級）の合計以下に収まる。この誤差より大きく、実在するフレーム
+    /// 間隔（240fps でも約 4ms）より小さい値にする。
+    /// </summary>
+    private const double PtsMatchEpsilonSeconds = 0.0015;
+
+    /// <summary>
     /// 大きな後退ステップでもチャンク読み込みに切り替える、連続後退の回数。
     /// スクラブでは1ステップが MaxReverseStepSeconds を超え続けるが、後退が
     /// この回数続いたら「逆方向への移動中」とみなしてチャンクを読み込む。
@@ -138,15 +155,15 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
             var outHeight = Math.Max(2, (int)Math.Round(info.Height * (double)maxWidth / info.Width));
             var frameBytes = maxWidth * outHeight * 4;
 
-            // VFR 素材ではチャンク内のフレーム対応（番号 = 時刻 × fps）が成り立たず
-            // 時刻からずれたフレームを返してしまうため、チャンクキャッシュを使わない。
-            var useChunkCache = !info.IsVariableFrameRate;
+            // チャンクキャッシュは CFR / VFR 両対応（VFR は PTS 索引で引く。
+            // TryServeFromChunk / LoadChunkAsync 参照）。
+            var isVfr = info.IsVariableFrameRate;
 
             // 逆再生用チャンクキャッシュ：区間内なら即返す。
             // チャンクから返すときは、その素材の常駐セッションを捨てる。セッションの
             // 読み進み位置は現在の要求時刻と無関係になっているため、残しておくと
             // 次の順方向要求で古い位置のフレームを返しかねない。
-            if (useChunkCache && TryServeFromChunk(key, timeSeconds, fps, out var chunkFrame))
+            if (TryServeFromChunk(key, timeSeconds, fps, out var chunkFrame))
             {
                 DisposeSession(key);
                 NoteRequest(key, timeSeconds);
@@ -157,9 +174,8 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
             // 大きな後退でも、後退が続いている（スクラブ中）なら読み込む。
             var stepBack = NoteRequest(key, timeSeconds);
             var isReverseStep = stepBack is { } back && ShouldLoadChunk(back, _backwardStreak[key]);
-            if (useChunkCache
-                && isReverseStep
-                && await LoadChunkAsync(sourcePath, key, timeSeconds, maxWidth, outHeight, frameBytes, fps, ct)
+            if (isReverseStep
+                && await LoadChunkAsync(sourcePath, key, timeSeconds, maxWidth, outHeight, frameBytes, fps, isVfr, ct)
                     .ConfigureAwait(false)
                 && TryServeFromChunk(key, timeSeconds, fps, out chunkFrame))
             {
@@ -400,6 +416,9 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
             return false;
         }
 
+        if (chunk.FramePts is { } pts)
+            return TryServeFromVfrChunk(key, chunk, pts, timeSeconds, out frame);
+
         var target = TargetFrameIndex(timeSeconds, fps);
         var local = target - chunk.StartFrameIndex;
         if (local < 0)
@@ -424,37 +443,146 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
     }
 
     /// <summary>
+    /// VFR チャンク（PTS 索引）から返す。意味論は直接シークと同じで、実効シーク
+    /// 時刻（ミリ秒丸め）以上の最初の PTS のフレームを返す。チャンクのデコード
+    /// 開始時刻より前の要求は、開始より前に実在するフレームを取りこぼすため
+    /// 対象外（呼び出し側が読み直す）。終端まで読んだチャンクでは、最終フレーム
+    /// より後の要求に最終フレームを保持して返す（CFR チャンク・常駐セッションの
+    /// 終端保持と同じ扱い）。
+    /// </summary>
+    private bool TryServeFromVfrChunk(
+        (string SourcePath, int MaxWidth) key, Chunk chunk, double[] pts,
+        double timeSeconds, out VideoFrameData? frame)
+    {
+        frame = null;
+        var effective = Math.Round(timeSeconds, 3);
+        if (effective < chunk.EarliestTimeSeconds - 1e-6)
+            return false; // チャンクのデコード開始より前は対象外。
+
+        var index = VfrFrameIndexForTime(pts, timeSeconds);
+        if (index >= pts.Length)
+        {
+            // チャンクの最終フレームより後。終端まで読んだチャンクなら最終
+            // フレームを保持して返し、まだ先があるチャンクは対象外。
+            if (!chunk.ReachedEnd || chunk.Frames.Count == 0)
+                return false;
+            TouchChunk(key);
+            frame = new VideoFrameData(chunk.Frames[^1], chunk.Width, chunk.Height, pts[^1]);
+            return true;
+        }
+
+        TouchChunk(key);
+        frame = new VideoFrameData(chunk.Frames[index], chunk.Width, chunk.Height, pts[index]);
+        return true;
+    }
+
+    /// <summary>
+    /// VFR チャンクの PTS 列から、要求時刻に対して返すフレームの位置を返す。
+    /// 意味論は直接シークと同じ：実効シーク時刻（ミリ秒丸め）以上の最初の PTS。
+    /// 復元誤差を吸収するため照合には PtsMatchEpsilonSeconds の余裕を持たせる。
+    /// 最終フレームより後は pts.Length を返す（保持するかは呼び出し側が
+    /// ReachedEnd で判断する）。前提：timeSeconds はチャンクのデコード開始
+    /// （EarliestTimeSeconds）以降であること（未満の扱いは呼び出し側の責務）。
+    /// </summary>
+    internal static int VfrFrameIndexForTime(double[] pts, double timeSeconds)
+    {
+        var effective = Math.Round(timeSeconds, 3);
+        var index = Array.BinarySearch(pts, effective - PtsMatchEpsilonSeconds);
+        return index < 0 ? ~index : index;
+    }
+
+    /// <summary>
     /// 要求時刻を含むチャンクを1回の ffmpeg 起動でまとめてデコードしてキャッシュする。
     /// 成功したら true。1フレームも読めなければ false（呼び出し側は従来経路に進む）。
     /// </summary>
     private async Task<bool> LoadChunkAsync(
         string sourcePath, (string SourcePath, int MaxWidth) key, double timeSeconds,
-        int maxWidth, int outHeight, int frameBytes, double fps, CancellationToken ct)
+        int maxWidth, int outHeight, int frameBytes, double fps, bool isVfr, CancellationToken ct)
     {
         var framesPerChunk = (int)Math.Clamp(ChunkTargetBytes / Math.Max(1, frameBytes), MinChunkFrames, MaxChunkFrames);
-        var target = TargetFrameIndex(timeSeconds, fps);
-        var startIndex = target / framesPerChunk * framesPerChunk;
-        var labelStart = startIndex / fps;
-        // デコード開始は半フレーム分だけ手前にずらす。-ss の小数第3位への丸めで
-        // 開始フレームが落ちるのを防ぎ、最初に読めるフレームが開始フレームと一致するようにする。
-        var seekStart = Math.Max(0, labelStart - 0.5 / fps);
 
-        var frames = await DecodeChunkAsync(sourcePath, seekStart, maxWidth, outHeight, frameBytes, framesPerChunk, ct)
-            .ConfigureAwait(false);
-        if (frames.Count == 0)
-            return false;
+        Chunk chunk;
+        if (isVfr)
+        {
+            // VFR：窓（時間幅）に揃えて、素材フレームをそのまま（passthrough）
+            // デコードし、同一実行の showinfo から PTS を拾う。窓幅はバイト
+            // 上限ぶんのフレーム数を平均レートで割った時間。逆再生は窓の
+            // 上端から入って下端へ進むため、窓内は1回のデコードで賄え、
+            // 窓をまたぐときだけ読み直す。
+            var windowSeconds = framesPerChunk / fps;
+            var windowStart = Math.Round(Math.Floor(timeSeconds / windowSeconds) * windowSeconds, 3);
+            // 同じ窓の未カバー部分（密度が高く、上限フレーム数で窓の途中まで
+            // しか読めなかった領域）は、読み直しても同じ所までしか届かない
+            // ため、再デコードせず従来経路（毎回シーク）に任せる。
+            if (_chunks.TryGetValue(key, out var existing)
+                && existing.FramePts is { } existingPts
+                && Math.Abs(existing.WindowStartSeconds - windowStart) < 1e-6
+                && !existing.ReachedEnd
+                && existingPts.Length > 0
+                && timeSeconds > existingPts[^1])
+                return false;
+            // デコード開始は窓の開始の半フレーム手前。開始時刻はミリ秒
+            // グリッドに揃える（-ss の F3 書式が無損失になり、PTS 復元の
+            // 誤差が時刻ベース量子化だけに収まる）。
+            var seekStart = Math.Max(0, Math.Round(windowStart - 0.5 / fps, 3));
+            var (vfrFrames, streamPts, vfrReachedEnd) = await DecodeChunkAsync(
+                sourcePath, seekStart, maxWidth, outHeight, frameBytes, framesPerChunk,
+                capturePts: true, ct).ConfigureAwait(false);
+            // PTS がフレーム数に満たなければ対応付けを信頼できないため、
+            // チャンク化を諦めて従来経路（毎回シーク）に任せる。
+            if (vfrFrames.Count == 0 || streamPts is null || streamPts.Length < vfrFrames.Count)
+                return false;
+            // showinfo の pts_time はシーク起点からの相対値。-ss に渡した値を
+            // 足して素材時刻に戻す。余分に届いた PTS（パイプの先行分）は
+            // 読んだフレーム数だけ使う。
+            var pts = new double[vfrFrames.Count];
+            for (var i = 0; i < pts.Length; i++)
+                pts[i] = seekStart + streamPts[i];
+            chunk = new Chunk
+            {
+                StartFrameIndex = 0,
+                EarliestTimeSeconds = seekStart,
+                WindowStartSeconds = windowStart,
+                FramePts = pts,
+                Frames = vfrFrames,
+                ReachedEnd = vfrReachedEnd,
+                Width = maxWidth,
+                Height = outHeight,
+                Bytes = (long)vfrFrames.Count * frameBytes,
+                Identity = SourceIdentity.TryCapture(sourcePath, out var vfrIdentity) ? vfrIdentity : null
+            };
+        }
+        else
+        {
+            var target = TargetFrameIndex(timeSeconds, fps);
+            var startIndex = target / framesPerChunk * framesPerChunk;
+            var labelStart = startIndex / fps;
+            // デコード開始は半フレーム分だけ手前にずらす。-ss の小数第3位への丸めで
+            // 開始フレームが落ちるのを防ぎ、最初に読めるフレームが開始フレームと一致するようにする。
+            var seekStart = Math.Max(0, labelStart - 0.5 / fps);
+
+            var (frames, _, reachedEnd) = await DecodeChunkAsync(
+                sourcePath, seekStart, maxWidth, outHeight, frameBytes, framesPerChunk,
+                capturePts: false, ct).ConfigureAwait(false);
+            if (frames.Count == 0)
+                return false;
+            chunk = new Chunk
+            {
+                StartFrameIndex = startIndex,
+                EarliestTimeSeconds = 0,
+                WindowStartSeconds = 0,
+                FramePts = null,
+                Frames = frames,
+                ReachedEnd = reachedEnd,
+                Width = maxWidth,
+                Height = outHeight,
+                Bytes = (long)frames.Count * frameBytes,
+                Identity = SourceIdentity.TryCapture(sourcePath, out var identity) ? identity : null
+            };
+        }
 
         DropChunk(key);
-        _chunks[key] = new Chunk
-        {
-            StartFrameIndex = startIndex,
-            Frames = frames,
-            ReachedEnd = frames.Count < framesPerChunk,
-            Width = maxWidth,
-            Height = outHeight,
-            Bytes = (long)frames.Count * frameBytes,
-            Identity = SourceIdentity.TryCapture(sourcePath, out var identity) ? identity : null
-        };
+        _chunks[key] = chunk;
         _chunkOrder.Add(key);
 
         // 上限を超えたら最も古く使ったチャンクから捨てる（残り1つは上限超えでも残す）。
@@ -464,16 +592,39 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
         return true;
     }
 
-    /// <summary>ffmpeg を1回起動して最大 count フレームを連続デコードする（セッションには登録しない）。</summary>
-    private async Task<List<byte[]>> DecodeChunkAsync(
+    /// <summary>showinfo ログの pts_time（シーク起点からの相対秒）を拾う正規表現。</summary>
+    private static readonly System.Text.RegularExpressions.Regex PtsTimeRegex = new(
+        @"pts_time:(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)",
+        System.Text.RegularExpressions.RegexOptions.Compiled
+        | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// ffmpeg を1回起動して最大 count フレームを連続デコードする（セッションには登録しない）。
+    /// capturePts のときは VFR 用に、素材フレームをそのまま出し（-fps_mode passthrough：
+    /// 付けないと ffmpeg が代表レートへ複製・間引きしてフレーム対応が壊れる）、
+    /// showinfo の pts_time 列（シーク起点からの相対秒、出力順）も併せて返す。
+    /// ReachedEnd は EOF を実際に読んで確認できた場合にだけ true
+    /// （VFR ではフレーム密度が一様でないため、読めた数からの推定はできない）。
+    /// count ちょうどで止まった場合も、最終フレームがちょうど上限と重なると
+    /// 「まだ先がある」ように見えてしまうため、1フレームだけ余分に読んで
+    /// EOF かどうかを確定させる（読めたフレームは捨てる。チャンクの範囲は
+    /// 保存したフレームまでで、その先の要求は読み直しになる）。
+    /// </summary>
+    private async Task<(List<byte[]> Frames, double[]? StreamPts, bool ReachedEnd)> DecodeChunkAsync(
         string sourcePath, double seekStartSeconds, int maxWidth, int outHeight,
-        int frameBytes, int count, CancellationToken ct)
+        int frameBytes, int count, bool capturePts, CancellationToken ct)
     {
         for (var attempt = 0; ; attempt++)
         {
             var hwaccel = _hwaccelDisabled ? string.Empty : "-hwaccel auto ";
-            var args = FormattableString.Invariant($"-nostdin -loglevel error {hwaccel}-ss {seekStartSeconds:F3} -i \"{sourcePath}\" ") +
-                       $"-an -vf scale={maxWidth}:{outHeight} -pix_fmt bgra -f rawvideo -";
+            // showinfo は info レベルのログなので、PTS を取る実行だけ loglevel を info にする。
+            var logLevel = capturePts ? "info" : "error";
+            var videoFilter = capturePts
+                ? $"scale={maxWidth}:{outHeight},showinfo"
+                : $"scale={maxWidth}:{outHeight}";
+            var fpsMode = capturePts ? " -fps_mode passthrough" : string.Empty;
+            var args = FormattableString.Invariant($"-nostdin -loglevel {logLevel} {hwaccel}-ss {seekStartSeconds:F3} -i \"{sourcePath}\" ") +
+                       $"-an -vf {videoFilter} -pix_fmt bgra -f rawvideo{fpsMode} -";
             var startInfo = FfmpegProcess.CreateStartInfo(_settings.FfmpegExePath, args);
             var process = new Process { StartInfo = startInfo };
             try
@@ -483,9 +634,11 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
             catch (Exception)
             {
                 process.Dispose();
-                return new List<byte[]>(); // 起動できない場合は従来経路に任せる。
+                return (new List<byte[]>(), null, false); // 起動できない場合は従来経路に任せる。
             }
-            _ = DrainStderrAsync(process.StandardError);
+            var stderrText = capturePts ? CaptureStderrAsync(process.StandardError) : null;
+            if (stderrText is null)
+                _ = DrainStderrAsync(process.StandardError);
 
             var session = new Session
             {
@@ -501,6 +654,7 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
                 LastTime = seekStartSeconds
             };
             var frames = new List<byte[]>(count);
+            var reachedEnd = false;
             try
             {
                 while (frames.Count < count)
@@ -508,8 +662,18 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
                     ct.ThrowIfCancellationRequested();
                     var frame = await ReadFrameAsync(session, ct).ConfigureAwait(false);
                     if (frame is null)
+                    {
+                        reachedEnd = true;
                         break;
+                    }
                     frames.Add(frame);
+                }
+                if (!reachedEnd && frames.Count == count)
+                {
+                    // 上限ちょうどで止まった場合は EOF かどうか未確定なので、
+                    // 1フレームだけ余分に読んで確定させる（上のコメント参照）。
+                    ct.ThrowIfCancellationRequested();
+                    reachedEnd = await ReadFrameAsync(session, ct).ConfigureAwait(false) is null;
                 }
             }
             finally
@@ -524,7 +688,33 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
                 _hwaccelDisabled = true;
                 continue;
             }
-            return frames;
+
+            double[]? streamPts = null;
+            if (stderrText is not null)
+            {
+                // プロセスは終了済みなので stderr は閉じているはず。万一の
+                // ハングを避けるため、待ちは短い上限付きにする。
+                var completed = await Task.WhenAny(stderrText, Task.Delay(5000, ct)).ConfigureAwait(false);
+                if (completed != stderrText || stderrText.Result is not { } text)
+                    return (new List<byte[]>(), null, false); // PTS を確定できなければチャンク化しない。
+                streamPts = PtsTimeRegex.Matches(text)
+                    .Select(m => double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))
+                    .ToArray();
+            }
+            return (frames, streamPts, reachedEnd);
+        }
+    }
+
+    /// <summary>stderr を最後まで読み、文字列として返す（showinfo の PTS 抽出用）。失敗時は null。</summary>
+    private static async Task<string?> CaptureStderrAsync(StreamReader reader)
+    {
+        try
+        {
+            return await reader.ReadToEndAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -641,8 +831,24 @@ public sealed class StreamingFrameSource : IStreamingFrameSource, IDisposable
     /// <summary>逆再生用にまとめてデコードした区間分のフレーム。</summary>
     private sealed class Chunk
     {
-        /// <summary>区間の先頭フレームの番号（素材先頭を 0 とする連番）。</summary>
+        /// <summary>区間の先頭フレームの番号（素材先頭を 0 とする連番）。VFR チャンクでは使わない（0）。</summary>
         public required long StartFrameIndex { get; init; }
+        /// <summary>
+        /// VFR チャンクの各フレームの素材時刻（PTS、秒、Frames と同順・同数）。
+        /// CFR チャンクでは null（フレーム番号＝時刻×fps の等間隔で引く）。
+        /// </summary>
+        public required double[]? FramePts { get; init; }
+        /// <summary>
+        /// VFR チャンクのデコード開始時刻（-ss の実効値）。これより前の要求は
+        /// チャンクの対象外（開始より前に実在するフレームを取りこぼすため）。
+        /// CFR チャンクでは使わない（0）。
+        /// </summary>
+        public required double EarliestTimeSeconds { get; init; }
+        /// <summary>
+        /// VFR チャンクの窓の開始時刻（ミリ秒グリッド）。同じ窓の読み直し
+        /// 判定に使う。CFR チャンクでは使わない（0）。
+        /// </summary>
+        public required double WindowStartSeconds { get; init; }
         public required List<byte[]> Frames { get; init; }
         /// <summary>素材の終端まで読み切ったか（この先の時刻は null が正解）。</summary>
         public required bool ReachedEnd { get; init; }

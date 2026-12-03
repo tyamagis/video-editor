@@ -53,9 +53,9 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>再生ヘッド位置にキーフレームを追加できるか（選択クリップが再生ヘッド位置で有効なとき）。</summary>
-    public bool CanAddKeyframeAtPlayhead => SelectedClip is not null && SelectedClip.IsActiveAt(PlayheadSeconds);
+    public bool CanAddKeyframeAtPlayhead => SelectedClip is not null && SelectedClip.IsActiveAt(PlayheadFrame);
 
-    /// <summary>選択中クリップ・選択中パラメータのキーフレーム行を作り直す（時刻順）。ついでに選べるパラメータ一覧も作り直す。</summary>
+    /// <summary>選択中クリップ・選択中パラメータのキーフレーム行を作り直す（フレーム順）。ついでに選べるパラメータ一覧も作り直す。</summary>
     public void RefreshKeyframeRows()
     {
         RefreshKeyframeParameterOptions();
@@ -174,19 +174,19 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>
-    /// 再生ヘッド位置（クリップ相対時刻）にキーフレームを追加する。
-    /// 値はその時刻の評価値（キーフレームが無ければ描画の既定値）なので、
-    /// 追加してもアニメーションの形は変わらない。同じ時刻が既にあれば何もしない。
+    /// 再生ヘッド位置（クリップ相対フレーム）にキーフレームを追加する。
+    /// 値はその位置の評価値（キーフレームが無ければ描画の既定値）なので、
+    /// 追加してもアニメーションの形は変わらない。同じフレームが既にあれば何もしない。
     /// </summary>
     public void AddKeyframeAtPlayhead()
     {
         var clip = SelectedClip;
-        if (clip is null || !clip.IsActiveAt(PlayheadSeconds))
+        if (clip is null || !clip.IsActiveAt(PlayheadFrame))
             return;
-        var local = PlayheadSeconds - clip.StartSeconds;
+        var local = PlayheadFrame - clip.StartFrame;
         var existing = clip.KeyframeTracks.FirstOrDefault(t => t.ParameterName == KeyframeParameter);
-        if (existing?.Keyframes.Any(k => Math.Abs(k.TimeSeconds - local) < 1e-6) == true)
-            return; // 同じ時刻のキーフレームが既にある。
+        if (existing?.Keyframes.Any(k => k.TimeFrames == local) == true)
+            return; // 同じフレームのキーフレームが既にある。
 
         BeginEdit();
         var defaultValue = KeyframeParameter switch
@@ -195,7 +195,7 @@ public sealed partial class MainViewModel
             "Scale" => 1.0,
             _ => 0.0
         };
-        // エフェクトのパラメータは、その時刻の評価値（キーフレームが無ければ固定値）を使う。
+        // エフェクトのパラメータは、その位置の評価値（キーフレームが無ければ固定値）を使う。
         if (TryParseEffectParameter(KeyframeParameter, out var effectKind, out var field))
         {
             var effect = clip.Effects.FirstOrDefault(e => e.Kind == effectKind);
@@ -208,7 +208,7 @@ public sealed partial class MainViewModel
                     _ => defaultValue
                 };
         }
-        // 可視化のパラメータも、その時刻の評価値（キーフレームが無ければ固定値）を使う。
+        // 可視化のパラメータも、その位置の評価値（キーフレームが無ければ固定値）を使う。
         if (VisualizationSettings.TryParseKeyframeParameter(KeyframeParameter, out var vizField))
         {
             var viz = clip.Visualization;
@@ -229,7 +229,7 @@ public sealed partial class MainViewModel
         track.AddKeyframe(new Keyframe(local, value));
         RefreshKeyframeRows();
         NotifyTimelineChanged();
-        StatusMessage = $"キーフレームを追加しました：{KeyframeParameter} {local:F2}s = {value:F2}";
+        StatusMessage = $"キーフレームを追加しました：{KeyframeParameter} フレーム {local} = {value:F2}";
     }
 
     /// <summary>キーフレームを削除する。</summary>
@@ -265,7 +265,7 @@ public sealed partial class MainViewModel
     public void AddEffect(EffectKind kind)
     {
         var clip = SelectedClip;
-        if (clip is null || clip.Kind == ClipKind.Audio || clip.Kind == ClipKind.Visualization)
+        if (clip is null || clip.Kind == ClipKind.Audio)
             return;
         // キー系（背景抜き）はテキストの透明背景には意味が無く、文字色を消すだけなので付けない。
         if (clip.Kind == ClipKind.Text && !EffectDefinitions.AppliesToText(kind))

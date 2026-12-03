@@ -27,7 +27,9 @@ public sealed partial class MainViewModel
             if (viz is null)
                 return string.Empty;
             if (string.IsNullOrEmpty(viz.SourceClipId))
-                return "音源が選ばれていません。音声クリップをタイムラインに置いて、音源を選んでください。";
+                return viz.Kind == VisualizationKind.Particles
+                    ? "音源が選ばれていません（パーティクルは音源なしでも描けます。音源を選ぶと音で大きさが変わります）。"
+                    : "音源が選ばれていません。音声クリップをタイムラインに置いて、音源を選んでください。";
             var source = Project.Tracks.SelectMany(t => t.Clips).FirstOrDefault(c => c.Id == viz.SourceClipId);
             if (source is null)
                 return "音源クリップが見つかりません（削除された可能性があります）。";
@@ -52,6 +54,8 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(ShowSpectrumSettings));
             OnPropertyChanged(nameof(ShowWaveformSettings));
             OnPropertyChanged(nameof(ShowLissajousSettings));
+            OnPropertyChanged(nameof(ShowSpectrogramSettings));
+            OnPropertyChanged(nameof(ShowParticlesSettings));
             RefreshKeyframeRows(); // 種類が変わるとキーフレームで選べる項目も変わる。
             NotifyTimelineChanged();
         }
@@ -236,6 +240,105 @@ public sealed partial class MainViewModel
         }
     }
 
+    /// <summary>スペクトログラムの表示区間の長さ（秒、0.5〜30）。帯域・本数・対数/線形・ゲインはスペクトルと共通。</summary>
+    public double SelectedVisualizationSpectrogramSeconds
+    {
+        get => SelectedClip?.Visualization?.SpectrogramSeconds ?? 4.0;
+        set
+        {
+            var viz = SelectedClip?.Visualization;
+            if (viz is null)
+                return;
+            var clamped = VisualizationSettings.ClampSpectrogramSeconds(value);
+            if (Math.Abs(viz.SpectrogramSeconds - clamped) < 1e-9)
+                return;
+            viz.SpectrogramSeconds = clamped;
+            OnPropertyChanged();
+            NotifyTimelineChanged();
+        }
+    }
+
+    // --- パーティクル（段階D・D1） ---
+
+    /// <summary>パーティクルの乱数シード。離散的な変更なので、代入前にスナップショットを取る。</summary>
+    public int SelectedVisualizationParticleSeed
+    {
+        get => SelectedClip?.Visualization?.ParticleSeed ?? 12345;
+        set
+        {
+            var viz = SelectedClip?.Visualization;
+            if (viz is null || viz.ParticleSeed == value)
+                return;
+            BeginEdit();
+            viz.ParticleSeed = value;
+            OnPropertyChanged();
+            NotifyTimelineChanged();
+        }
+    }
+
+    /// <summary>パーティクルの発生量（個／秒、1〜1000）。</summary>
+    public double SelectedVisualizationParticleRate
+    {
+        get => SelectedClip?.Visualization?.ParticleRate ?? 90;
+        set => SetParticleValue(nameof(SelectedVisualizationParticleRate), value,
+            VisualizationSettings.ClampParticleRate,
+            v => SelectedClip!.Visualization!.ParticleRate = v,
+            () => SelectedClip?.Visualization?.ParticleRate ?? 90);
+    }
+
+    /// <summary>パーティクルの寿命（秒、0.1〜10）。</summary>
+    public double SelectedVisualizationParticleLifetimeSeconds
+    {
+        get => SelectedClip?.Visualization?.ParticleLifetimeSeconds ?? 1.5;
+        set => SetParticleValue(nameof(SelectedVisualizationParticleLifetimeSeconds), value,
+            VisualizationSettings.ClampParticleLifetimeSeconds,
+            v => SelectedClip!.Visualization!.ParticleLifetimeSeconds = v,
+            () => SelectedClip?.Visualization?.ParticleLifetimeSeconds ?? 1.5);
+    }
+
+    /// <summary>パーティクルの初速（px／秒、0〜1000）。</summary>
+    public double SelectedVisualizationParticleSpeed
+    {
+        get => SelectedClip?.Visualization?.ParticleSpeed ?? 160;
+        set => SetParticleValue(nameof(SelectedVisualizationParticleSpeed), value,
+            VisualizationSettings.ClampParticleSpeed,
+            v => SelectedClip!.Visualization!.ParticleSpeed = v,
+            () => SelectedClip?.Visualization?.ParticleSpeed ?? 160);
+    }
+
+    /// <summary>パーティクルの重力（px／秒²、-2000〜2000）。</summary>
+    public double SelectedVisualizationParticleGravity
+    {
+        get => SelectedClip?.Visualization?.ParticleGravity ?? 240;
+        set => SetParticleValue(nameof(SelectedVisualizationParticleGravity), value,
+            VisualizationSettings.ClampParticleGravity,
+            v => SelectedClip!.Visualization!.ParticleGravity = v,
+            () => SelectedClip?.Visualization?.ParticleGravity ?? 240);
+    }
+
+    /// <summary>パーティクルの大きさ（直径 px、0.5〜40）。</summary>
+    public double SelectedVisualizationParticleSize
+    {
+        get => SelectedClip?.Visualization?.ParticleSize ?? 5;
+        set => SetParticleValue(nameof(SelectedVisualizationParticleSize), value,
+            VisualizationSettings.ClampParticleSize,
+            v => SelectedClip!.Visualization!.ParticleSize = v,
+            () => SelectedClip?.Visualization?.ParticleSize ?? 5);
+    }
+
+    /// <summary>パーティクルの連続値プロパティの共通セッター（範囲に丸め、変わったときだけ反映する）。</summary>
+    private void SetParticleValue(string propertyName, double value, Func<double, double> clamp, Action<double> apply, Func<double> current)
+    {
+        if (SelectedClip?.Visualization is null)
+            return;
+        var clamped = clamp(value);
+        if (Math.Abs(current() - clamped) < 1e-9)
+            return;
+        apply(clamped);
+        OnPropertyChanged(propertyName);
+        NotifyTimelineChanged();
+    }
+
     /// <summary>「可視化を追加」で選んでいる種類（既定はスペクトル）。</summary>
     private VisualizationKind _newVisualizationKind = VisualizationKind.Spectrum;
 
@@ -264,13 +367,14 @@ public sealed partial class MainViewModel
             ?? Project.AddTrack(TrackKind.Video, "ビデオ 1");
 
         var source = FindVisualizationDefaultSource();
-        double duration;
-        if (source is not null && source.IsActiveAt(PlayheadSeconds))
-            duration = Math.Max(0.5, source.EndSeconds - PlayheadSeconds);
+        long durationFrames;
+        if (source is not null && source.IsActiveAt(PlayheadFrame))
+            durationFrames = Math.Max(
+                FrameTime.EffectiveFrameRate(Project.FrameRate) / 2, source.EndFrame - PlayheadFrame);
         else if (source is not null)
-            duration = source.DurationSeconds;
+            durationFrames = source.DurationFrames;
         else
-            duration = 5;
+            durationFrames = 5L * FrameTime.EffectiveFrameRate(Project.FrameRate);
 
         var settings = new VisualizationSettings
         {
@@ -282,8 +386,8 @@ public sealed partial class MainViewModel
         {
             Name = VisualizationDisplayName(kind),
             Kind = ClipKind.Visualization,
-            StartSeconds = PlayheadSeconds,
-            DurationSeconds = duration,
+            StartFrame = PlayheadFrame,
+            DurationFrames = durationFrames,
             Visualization = settings
         };
         track.Clips.Add(clip);
@@ -301,6 +405,8 @@ public sealed partial class MainViewModel
         VisualizationKind.Spectrum => "スペクトル",
         VisualizationKind.Waveform => "波形",
         VisualizationKind.Lissajous => "リサジュー",
+        VisualizationKind.Spectrogram => "スペクトログラム",
+        VisualizationKind.Particles => "パーティクル",
         _ => kind.ToString()
     };
 
@@ -310,6 +416,8 @@ public sealed partial class MainViewModel
         VisualizationKind.Spectrum => "#22D3EE",
         VisualizationKind.Waveform => "#4ADE80",
         VisualizationKind.Lissajous => "#FF2E88",
+        VisualizationKind.Spectrogram => "#FBBF24",
+        VisualizationKind.Particles => "#FDBA74",
         _ => "#22D3EE"
     };
 

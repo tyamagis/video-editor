@@ -17,8 +17,8 @@ public sealed class AutosaveTests
         {
             Name = "クリップ1",
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 5
+            StartFrame = 0,
+            DurationFrames = 150
         });
         return project;
     }

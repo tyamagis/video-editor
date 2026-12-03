@@ -2,6 +2,8 @@
 // WPF のカスタムコントロールとして自作し、描画は SkiaSharp で行う。
 // グリッド（フレーム／秒／拍）、波形表示の切替、クリップの移動・
 // トリミング、再生ヘッドへのシークをここで扱う。
+// 位置はすべてプロジェクトフレームで扱い、ピクセル換算は PixelsPerFrame。
+// ルーラーは2段：主軸は常にフレーム番号、下段に時間または拍子を表示する。
 
 using System.Windows;
 using System.Windows.Controls;
@@ -59,9 +61,17 @@ public partial class TimelineControl : UserControl
     private static readonly SKColor ColorClipText = new(0x66, 0x51, 0x2A);
     private static readonly SKColor ColorClipImage = new(0x4E, 0x44, 0x70);
     private static readonly SKColor ColorClipVisualization = new(0x5E, 0x33, 0x50);
+    private static readonly SKColor ColorClipSolidColor = new(0x5E, 0x5A, 0x33);
     private static readonly SKColor ColorClipOther = new(0x48, 0x48, 0x48);
 
-    private const float HeaderHeight = 24f;
+    /// <summary>ルーラーの高さ。2段構成（上段：フレーム番号、下段：時間／拍子）のため 40。</summary>
+    private const float HeaderHeight = 40f;
+
+    /// <summary>ルーラー上段（フレーム番号ラベル）のベースライン Y。</summary>
+    private const float RulerFrameBaseline = 15f;
+
+    /// <summary>ルーラー下段（時間／拍子ラベル）のベースライン Y。</summary>
+    private const float RulerSubBaseline = 34f;
     private const float TrackHeight = 64f;
     private const float TrackGap = 4f;
 
@@ -77,17 +87,17 @@ public partial class TimelineControl : UserControl
     private Marker? _dragMarker;
     private double _dragOffsetX;
 
-    /// <summary>スナップ閾値（ピクセル）。秒への換算は SnapToleranceSeconds（ズームに連動する）。</summary>
+    /// <summary>スナップ閾値（ピクセル）。フレームへの換算は SnapToleranceFrames（ズームに連動する）。</summary>
     private const double SnapThresholdPixels = 8.0;
 
     /// <summary>ドラッグ開始時点のクリップ状態（ドラッグ対象とそのグループ全員）。ドラッグ中はこの原点から計算し直すため、行き過ぎて戻す操作も正しく効く。</summary>
-    private readonly Dictionary<Clip, (double Start, double Duration, double InPoint)> _dragOrigins = new();
+    private readonly Dictionary<Clip, (long Start, long Duration, long InPoint)> _dragOrigins = new();
 
-    /// <summary>ドラッグ開始時点の全クリップの開始位置（リップルトリミングで後続を原点から計算し直すため）。</summary>
-    private readonly Dictionary<Clip, double> _dragAllStarts = new();
+    /// <summary>ドラッグ開始時点の全クリップの開始フレーム（リップルトリミングで後続を原点から計算し直すため）。</summary>
+    private readonly Dictionary<Clip, long> _dragAllStarts = new();
 
-    /// <summary>スナップ閾値（秒）＝ 8px ÷ ズーム。既定ズーム 80px/s で 0.1 秒。</summary>
-    private double SnapToleranceSeconds => SnapThresholdPixels / Math.Max(1, PixelsPerSecond);
+    /// <summary>スナップ閾値（フレーム）＝ 8px ÷ ズーム。</summary>
+    private double SnapToleranceFrames => SnapThresholdPixels / Math.Max(0.1, PixelsPerFrame);
 
     private Clip? _selectedClip;
 
@@ -119,8 +129,16 @@ public partial class TimelineControl : UserControl
     }
 
     public EditorProject? Project { get; set; }
-    public double PlayheadSeconds { get; set; }
-    public double PixelsPerSecond { get; set; } = 80;
+
+    /// <summary>再生ヘッド位置（プロジェクトフレーム）。</summary>
+    public long PlayheadFrame { get; set; }
+
+    /// <summary>ズーム（1フレームあたりのピクセル数）。</summary>
+    public double PixelsPerFrame { get; set; } = 3;
+
+    /// <summary>ピクセル位置を最も近いフレームにする。</summary>
+    private long FrameAtPixel(double x)
+        => Math.Max(0, (long)Math.Round(x / Math.Max(0.1, PixelsPerFrame), MidpointRounding.AwayFromZero));
 
     private Marker? _selectedMarker;
 
@@ -178,11 +196,34 @@ public partial class TimelineControl : UserControl
         }
     }
 
-    /// <summary>素材がタイムラインにドロップされた（パスとドロップ位置の秒数）。</summary>
-    public sealed record MediaDropInfo(string SourcePath, double TimeSeconds);
+    /// <summary>
+    /// スナップの有効・無効（メインメニュー等の外側から切り替えるための公開窓口）。
+    /// 実体はヘッダーのスナップチェックボックスで、ドラッグ処理がその値を直接読む。
+    /// </summary>
+    public bool SnapEnabled
+    {
+        get => SnapBox?.IsChecked ?? true;
+        set
+        {
+            if (SnapBox is not null)
+                SnapBox.IsChecked = value;
+        }
+    }
+
+    /// <summary>素材がタイムラインにドロップされた（パスとドロップ位置のフレーム・行）。TrackIndex はドロップした行（トラックのインデックス）。特定できなければ null。</summary>
+    public sealed record MediaDropInfo(string SourcePath, long Frame, int? TrackIndex = null);
 
     /// <summary>素材プールから素材がドロップされた。</summary>
     public event EventHandler<MediaDropInfo>? MediaDropped;
+
+    /// <summary>Explorer からファイルがドロップされた（段階A・A2）。</summary>
+    public sealed record FileDropInfo(IReadOnlyList<string> Paths, long Frame, int? TrackIndex);
+
+    /// <summary>Explorer からファイルがドロップされた。未登録ファイルの読み込みと配置は ViewModel 側が行う。</summary>
+    public event EventHandler<FileDropInfo>? FilesDropped;
+
+    /// <summary>トラック追加ボタンが押された（引数は追加するトラック種別）。</summary>
+    public event EventHandler<TrackKind>? AddTrackRequested;
 
     private static SKPaint CreateTextPaint(float textSize, SKColor color) => new()
     {
@@ -192,8 +233,8 @@ public partial class TimelineControl : UserControl
         Typeface = JapaneseTypeface
     };
 
-    /// <summary>再生ヘッドの移動要求（時刻・秒）。</summary>
-    public event EventHandler<double>? SeekRequested;
+    /// <summary>再生ヘッドの移動要求（フレーム）。</summary>
+    public event EventHandler<long>? SeekRequested;
     /// <summary>シークのドラッグ（またはクリック）が終わった。音声の再開などに使う。</summary>
     public event EventHandler? SeekDragFinished;
     /// <summary>クリップがクリックされた。</summary>
@@ -203,11 +244,11 @@ public partial class TimelineControl : UserControl
     /// <summary>マーカーがルーラー上でクリックされた（選択する）。</summary>
     public event EventHandler<Marker>? MarkerSelected;
 
-    /// <summary>書き出し範囲の開始ハンドル（ルーラーの三角）がドラッグされた（引数は秒）。</summary>
-    public event EventHandler<double>? ExportInDragged;
+    /// <summary>書き出し範囲の開始ハンドル（ルーラーの三角）がドラッグされた（引数はフレーム）。</summary>
+    public event EventHandler<long>? ExportInDragged;
 
-    /// <summary>書き出し範囲の終了ハンドル（ルーラーの三角）がドラッグされた（引数は秒）。</summary>
-    public event EventHandler<double>? ExportOutDragged;
+    /// <summary>書き出し範囲の終了ハンドル（ルーラーの三角）がドラッグされた（引数はフレーム）。</summary>
+    public event EventHandler<long>? ExportOutDragged;
     /// <summary>マーカー追加ボタンが押された。</summary>
     public event EventHandler? AddMarkerRequested;
     /// <summary>前のマーカーボタンが押された。</summary>
@@ -248,13 +289,14 @@ public partial class TimelineControl : UserControl
 
     private void ZoomSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        PixelsPerSecond = e.NewValue;
+        PixelsPerFrame = e.NewValue;
         InvalidateTimeline();
     }
 
     private void TimelineControl_DragOver(object sender, DragEventArgs e)
     {
         e.Effects = e.Data.GetDataPresent(DataFormats.StringFormat)
+            || e.Data.GetDataPresent(DataFormats.FileDrop)
             ? DragDropEffects.Copy
             : DragDropEffects.None;
         e.Handled = true;
@@ -262,13 +304,37 @@ public partial class TimelineControl : UserControl
 
     private void TimelineControl_Drop(object sender, DragEventArgs e)
     {
+        var pos = e.GetPosition(TimelineElement);
+        // Explorer からのファイルドロップ（段階A・A2）。FileDrop を StringFormat より
+        // 先に判定する（Explorer のドラッグはテキスト表現も持ち得るため）。
+        if (e.Data.GetDataPresent(DataFormats.FileDrop)
+            && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+        {
+            FilesDropped?.Invoke(this, new FileDropInfo(
+                files, FrameAtPixel(pos.X), TrackIndexAtPosition(pos.Y)));
+            return;
+        }
         if (!e.Data.GetDataPresent(DataFormats.StringFormat))
             return;
         if (e.Data.GetData(DataFormats.StringFormat) is not string path)
             return;
-        var pos = e.GetPosition(TimelineElement);
-        MediaDropped?.Invoke(this, new MediaDropInfo(path, Math.Max(0, pos.X / PixelsPerSecond)));
+        MediaDropped?.Invoke(this, new MediaDropInfo(path, FrameAtPixel(pos.X), TrackIndexAtPosition(pos.Y)));
     }
+
+    /// <summary>Y座標からドロップ先の行（トラックのインデックス）を求める。判定は Core の TimelineDropTarget に寄せる。</summary>
+    private int? TrackIndexAtPosition(double y)
+        => Project is null
+            ? null
+            : TimelineDropTarget.TrackIndexAtY(y, HeaderHeight, TrackHeight, TrackGap, Project.Tracks.Count);
+
+    private void AddVideoTrackButton_Click(object sender, RoutedEventArgs e)
+        => AddTrackRequested?.Invoke(this, TrackKind.Video);
+
+    private void AddAudioTrackButton_Click(object sender, RoutedEventArgs e)
+        => AddTrackRequested?.Invoke(this, TrackKind.Audio);
+
+    private void AddTextTrackButton_Click(object sender, RoutedEventArgs e)
+        => AddTrackRequested?.Invoke(this, TrackKind.Text);
 
     private void SplitButton_Click(object sender, RoutedEventArgs e)
         => SplitRequested?.Invoke(this, EventArgs.Empty);
@@ -317,7 +383,7 @@ public partial class TimelineControl : UserControl
         {
             var track = Project.Tracks[i];
             var y = HeaderHeight + i * (TrackHeight + TrackGap);
-            var clips = track.Clips.OrderBy(c => c.StartSeconds).ToList();
+            var clips = track.Clips.OrderBy(c => c.StartFrame).ToList();
             for (var j = 1; j < clips.Count; j++)
             {
                 var clip = clips[j];
@@ -327,10 +393,10 @@ public partial class TimelineControl : UserControl
                 var duration = TimelineEvaluator.GetEffectiveTransitionDuration(prev, clip);
                 if (duration <= 0)
                     continue; // 隣り合っていない等、適用されない。
-                var x0 = (float)((clip.StartSeconds - duration / 2) * PixelsPerSecond);
-                var x1 = (float)((clip.StartSeconds + duration / 2) * PixelsPerSecond);
+                var x0 = (float)((clip.StartFrame - duration / 2.0) * PixelsPerFrame);
+                var x1 = (float)((clip.StartFrame + duration / 2.0) * PixelsPerFrame);
                 canvas.DrawRect(new SKRect(x0, y + 4, x1, y + TrackHeight - 4), zonePaint);
-                var bx = (float)(clip.StartSeconds * PixelsPerSecond);
+                var bx = (float)(clip.StartFrame * PixelsPerFrame);
                 canvas.DrawLine(bx, y + 4, bx, y + TrackHeight - 4, linePaint);
             }
         }
@@ -345,15 +411,15 @@ public partial class TimelineControl : UserControl
     {
         if (Project is null)
             return;
-        var start = Project.EffectiveExportInSeconds;
-        var end = Project.EffectiveExportOutSeconds;
-        if (start <= 0 && end >= Project.DurationSeconds)
+        var start = Project.EffectiveExportInFrame;
+        var end = Project.EffectiveExportOutFrame;
+        if (start <= 0 && end >= Project.DurationFrames)
             return; // 全体が範囲のときは描かない。
         if (end <= start)
             return;
 
-        var x0 = ExportRangeGeometry.StartX(start, PixelsPerSecond);
-        var x1 = ExportRangeGeometry.EndX(end, PixelsPerSecond);
+        var x0 = ExportRangeGeometry.StartX(start, PixelsPerFrame);
+        var x1 = ExportRangeGeometry.EndX(end, PixelsPerFrame);
         using var dimPaint = new SKPaint { Color = SKColors.Black.WithAlpha(90) };
         if (x0 > 0)
             canvas.DrawRect(0, 0, x0, height, dimPaint);
@@ -362,7 +428,7 @@ public partial class TimelineControl : UserControl
         // 範囲内は選択色で薄く染める。矩形の第3引数は幅（右端ではない）——
         // 座標計算は ExportRangeGeometry.FillRect に寄せてテストで担保する。
         using var rangePaint = new SKPaint { Color = ColorSelectionFill.WithAlpha(64) };
-        var (fillX, fillWidth) = ExportRangeGeometry.FillRect(start, end, PixelsPerSecond);
+        var (fillX, fillWidth) = ExportRangeGeometry.FillRect(start, end, PixelsPerFrame);
         canvas.DrawRect(fillX, 0, fillWidth, height, rangePaint);
 
         // In/Out の線は再生ヘッドより細く・薄く引く（ヘッドは幅2・不透明）。
@@ -401,125 +467,148 @@ public partial class TimelineControl : UserControl
     /// 書き出し範囲のハンドルが表示されているか（全体が範囲のときは表示されない。
     /// DrawExportRange の早期 return と同じ条件）。ドラッグの当たり判定に使う。
     /// </summary>
-    private bool IsExportRangeVisible(out double start, out double end)
+    private bool IsExportRangeVisible(out long start, out long end)
     {
         start = 0;
         end = 0;
         if (Project is null)
             return false;
-        start = Project.EffectiveExportInSeconds;
-        end = Project.EffectiveExportOutSeconds;
-        if (start <= 0 && end >= Project.DurationSeconds)
+        start = Project.EffectiveExportInFrame;
+        end = Project.EffectiveExportOutFrame;
+        if (start <= 0 && end >= Project.DurationFrames)
             return false;
         return end > start;
     }
 
+    /// <summary>
+    /// ルーラーを描く。2段構成：主軸（上段）は常にフレーム番号で、ズームに
+    /// 応じてラベル間隔を間引く。下段は表示モードに応じて時間（フレーム／秒
+    /// モード）または拍子（拍モード）を表示する。拍はフレームからの導出であり、
+    /// 検出済みビートマップがあるときはその拍（秒→フレーム換算）を描く。
+    /// </summary>
     private void DrawRuler(SKCanvas canvas, int width)
     {
         if (Project is null)
             return;
 
-        var duration = Math.Max(Project.DurationSeconds, 10);
+        var fps = FrameTime.EffectiveFrameRate(Project.FrameRate);
+        var durationFrames = Math.Max(Project.DurationFrames, 10L * fps);
         using var majorPaint = new SKPaint { Color = ColorBorder, StrokeWidth = 1 };
         using var minorPaint = new SKPaint { Color = ColorGridMinor, StrokeWidth = 1 };
         using var barPaint = new SKPaint { Color = ColorStrongBorder, StrokeWidth = 1 };
         using var textPaint = CreateTextPaint(11, ColorMuted);
-        using var beatPaint = CreateTextPaint(10, ColorDisabledText);
+        using var subPaint = CreateTextPaint(10, ColorDisabledText);
 
+        // ---- 主軸：フレーム番号（常に表示） ----
+        var step = FrameLabelStep();
+        for (var frame = 0L; frame <= durationFrames; frame += step)
+        {
+            var x = (float)(frame * PixelsPerFrame);
+            if (x > width)
+                break;
+            canvas.DrawLine(x, 0, x, RulerFrameBaseline + 4, majorPaint);
+            canvas.DrawText(frame.ToString(), x + 3, RulerFrameBaseline, textPaint);
+        }
+        // フレーム刻みの小目盛り（十分に拡大したときだけ）。
+        if (PixelsPerFrame >= 8)
+        {
+            for (var frame = 0L; frame <= durationFrames; frame++)
+            {
+                if (frame % step == 0)
+                    continue;
+                var x = (float)(frame * PixelsPerFrame);
+                if (x > width)
+                    break;
+                canvas.DrawLine(x, RulerFrameBaseline - 2, x, RulerFrameBaseline + 4, minorPaint);
+            }
+        }
+
+        // 段の区切り。
+        canvas.DrawLine(0, HeaderHeight - 14, width, HeaderHeight - 14, minorPaint);
+
+        // ---- 下段：拍子（拍モード） ----
         if (GridMode == GridMode.Beat)
         {
-            // ラベル重なり防止用の直前ラベル位置。2つの描画経路（検出拍／等間隔）で共有する。
-            // （2経路は return で排他のため、1つの変数で十分。）
             var lastLabelX = -1000f;
-            // 検出済みビートマップがあれば、その拍時刻を描く（BPMグリッドの代わり）。
+            var framesPerBeat = BeatGridFrames.FramesPerBeat(fps, Project.Bpm);
+            // 検出済みビートマップがあれば、その拍を描く（BPMグリッドの代わり）。
             // 検出拍はオンセットに寄せてあるため、わずかなテンポの揺れもそのまま表示される。
+            // ビートマップは音響解析ドメインの秒で保持するため、描画の境界でフレームへ換算する。
             if (DetectedBeatMap is { BeatTimes.Count: > 0 } detected)
             {
                 for (var i = 0; i < detected.BeatTimes.Count; i++)
                 {
-                    var t = detected.BeatTimes[i];
-                    if (t > duration)
+                    var frame = detected.BeatTimes[i] * fps;
+                    if (frame > durationFrames)
                         break;
-                    var x = (float)(t * PixelsPerSecond);
+                    var x = (float)(frame * PixelsPerFrame);
                     if (x > width)
                         break;
-                    var isBar = BeatGridCalculator.IsBarStart(i);
-                    canvas.DrawLine(x, 0, x, HeaderHeight, isBar ? barPaint : minorPaint);
-                    var bar = i / 4 + 1;
-                    var beat = i % 4 + 1;
-                    if (isBar)
-                    {
-                        // 小節先頭は「小節.拍」形式で描く（例：1.1、2.1）。
-                        // ラベルが重ならない間隔があるときだけ描く
-                        if (x - lastLabelX >= 56)
-                        {
-                            canvas.DrawText($"{bar}.1", x + 3, 16, textPaint);
-                            lastLabelX = x;
-                        }
-                    }
-                    else if (PixelsPerSecond >= 50)
-                    {
-                        // 拡大時だけ拍番号を「小節.拍」形式で小さく描く（例：1.2）
-                        canvas.DrawText($"{bar}.{beat}", x + 3, 16, beatPaint);
-                    }
+                    DrawBeatTick(canvas, x, i, framesPerBeat, barPaint, minorPaint, subPaint, ref lastLabelX);
                 }
                 return;
             }
 
-            // 毎フレーム List を確保しないよう、拍時刻は等間隔の計算で回す。
-            // i は拍番号（0始まり）で、リスト版と一致する。
-            var interval = BeatGridCalculator.BeatIntervalSeconds(Project.Bpm);
+            // 拍はフレームから導出する（オフセット＋n×1拍フレーム。累積誤差なし）。
             for (var i = 0; ; i++)
             {
-                var t = Project.BeatOffsetSeconds + i * interval;
-                if (t > duration)
+                var frame = Project.BeatOffsetFrames + i * framesPerBeat;
+                if (frame > durationFrames)
                     break;
-                var x = (float)(t * PixelsPerSecond);
+                var x = (float)(frame * PixelsPerFrame);
                 if (x > width)
                     break;
-                var isBar = BeatGridCalculator.IsBarStart(i);
-                canvas.DrawLine(x, 0, x, HeaderHeight, isBar ? barPaint : minorPaint);
-                var bar = i / 4 + 1;
-                var beat = i % 4 + 1;
-                if (isBar)
-                {
-                    // 小節先頭は「小節.拍」形式で描く（例：1.1、2.1）。
-                    // ラベルが重ならない間隔があるときだけ描く
-                    if (x - lastLabelX >= 56)
-                    {
-                        canvas.DrawText($"{bar}.1", x + 3, 16, textPaint);
-                        lastLabelX = x;
-                    }
-                }
-                else if (PixelsPerSecond >= 50)
-                {
-                    // 拡大時だけ拍番号を「小節.拍」形式で小さく描く（例：1.2）
-                    canvas.DrawText($"{bar}.{beat}", x + 3, 16, beatPaint);
-                }
+                DrawBeatTick(canvas, x, i, framesPerBeat, barPaint, minorPaint, subPaint, ref lastLabelX);
             }
             return;
         }
 
-        // フレーム／秒：1秒ごとの線とラベル。フレーム表示ではフレーム刻みも描く。
-        for (var second = 0; second <= duration; second++)
+        // ---- 下段：時間（フレーム／秒モード） ----
+        for (var second = 0L; second * fps <= durationFrames; second++)
         {
-            var x = (float)(second * PixelsPerSecond);
+            var x = (float)(second * fps * PixelsPerFrame);
             if (x > width)
                 break;
-            canvas.DrawLine(x, 0, x, HeaderHeight, majorPaint);
-            canvas.DrawText($"{second}s", x + 3, 16, textPaint);
+            canvas.DrawLine(x, HeaderHeight - 14, x, HeaderHeight, majorPaint);
+            canvas.DrawText($"{second}s", x + 3, RulerSubBaseline, subPaint);
         }
+    }
 
-        if (GridMode == GridMode.Frame && PixelsPerSecond >= 100)
+    /// <summary>フレーム番号ラベルの間隔（フレーム）。ラベル同士が詰まらないようズームから選ぶ。</summary>
+    private long FrameLabelStep()
+    {
+        long[] steps = { 1, 2, 3, 5, 10, 15, 30, 60, 90, 150, 300, 600, 900, 1800, 3600 };
+        foreach (var step in steps)
         {
-            var frameInterval = 1.0 / Project.FrameRate;
-            for (var t = 0.0; t <= duration; t += frameInterval)
+            if (step * PixelsPerFrame >= 44)
+                return step;
+        }
+        return 7200;
+    }
+
+    /// <summary>拍1つ分の目盛りとラベル（下段）を描く。小節先頭は「小節.拍」形式。</summary>
+    private void DrawBeatTick(
+        SKCanvas canvas, float x, int beatIndex, double framesPerBeat,
+        SKPaint barPaint, SKPaint minorPaint, SKPaint labelPaint, ref float lastLabelX)
+    {
+        var isBar = BeatGridCalculator.IsBarStart(beatIndex);
+        canvas.DrawLine(x, HeaderHeight - 14, x, HeaderHeight, isBar ? barPaint : minorPaint);
+        var bar = beatIndex / 4 + 1;
+        var beat = beatIndex % 4 + 1;
+        if (isBar)
+        {
+            // 小節先頭は「小節.拍」形式で描く（例：1.1、2.1）。
+            // ラベルが重ならない間隔があるときだけ描く。
+            if (x - lastLabelX >= 56)
             {
-                var x = (float)(t * PixelsPerSecond);
-                if (x > width)
-                    break;
-                canvas.DrawLine(x, HeaderHeight - 8, x, HeaderHeight, minorPaint);
+                canvas.DrawText($"{bar}.1", x + 3, RulerSubBaseline, labelPaint);
+                lastLabelX = x;
             }
+        }
+        else if (framesPerBeat * PixelsPerFrame >= 50)
+        {
+            // 拡大時だけ拍番号を「小節.拍」形式で小さく描く（例：1.2）。
+            canvas.DrawText($"{bar}.{beat}", x + 3, RulerSubBaseline, labelPaint);
         }
     }
 
@@ -547,8 +636,8 @@ public partial class TimelineControl : UserControl
 
     private void DrawClip(SKCanvas canvas, Clip clip, float laneY, float visibleWidth)
     {
-        var x = (float)(clip.StartSeconds * PixelsPerSecond);
-        var w = (float)(clip.DurationSeconds * PixelsPerSecond);
+        var x = (float)(clip.StartFrame * PixelsPerFrame);
+        var w = (float)(clip.DurationFrames * PixelsPerFrame);
         var rect = new SKRect(x, laneY + 4, x + w, laneY + TrackHeight - 4);
         _clipRects[clip] = rect;
 
@@ -559,6 +648,7 @@ public partial class TimelineControl : UserControl
             ClipKind.Text => ColorClipText,
             ClipKind.Image => ColorClipImage,
             ClipKind.Visualization => ColorClipVisualization,
+            ClipKind.SolidColor => ColorClipSolidColor,
             _ => ColorClipOther
         };
 
@@ -681,11 +771,11 @@ public partial class TimelineControl : UserControl
         using var textPaint = CreateTextPaint(11, ColorAccentHover);
         using var selectedTextPaint = CreateTextPaint(11, ColorForeground);
 
-        var markers = Project.Markers; // 時刻順が不変条件。
+        var markers = Project.Markers; // フレーム順が不変条件。
         for (var i = 0; i < markers.Count; i++)
         {
             var marker = markers[i];
-            var x = (float)(marker.TimeSeconds * PixelsPerSecond);
+            var x = (float)(marker.Frame * PixelsPerFrame);
             if (x < 0 || x > width)
                 continue;
 
@@ -704,12 +794,12 @@ public partial class TimelineControl : UserControl
                 continue;
             // 次のマーカーの旗より手前・右端より手前に収まるときだけ名前を描く。
             var nextX = i + 1 < markers.Count
-                ? (float)(markers[i + 1].TimeSeconds * PixelsPerSecond)
+                ? (float)(markers[i + 1].Frame * PixelsPerFrame)
                 : float.MaxValue;
             var textWidth = (selected ? selectedTextPaint : textPaint).MeasureText(marker.Name);
             if (x + 8 + textWidth > Math.Min(width, nextX - 4))
                 continue;
-            canvas.DrawText(marker.Name, x + 8, 16, selected ? selectedTextPaint : textPaint);
+            canvas.DrawText(marker.Name, x + 8, RulerFrameBaseline + 1, selected ? selectedTextPaint : textPaint);
         }
     }
 
@@ -720,7 +810,7 @@ public partial class TimelineControl : UserControl
             return null;
         foreach (var marker in Project.Markers)
         {
-            var x = marker.TimeSeconds * PixelsPerSecond;
+            var x = marker.Frame * PixelsPerFrame;
             if (Math.Abs(pos.X - x) <= 6)
                 return marker;
         }
@@ -729,7 +819,7 @@ public partial class TimelineControl : UserControl
 
     private void DrawPlayhead(SKCanvas canvas, float height)
     {
-        var x = (float)(PlayheadSeconds * PixelsPerSecond);
+        var x = (float)(PlayheadFrame * PixelsPerFrame);
         using var paint = new SKPaint { Color = ColorAccent, StrokeWidth = 2, IsAntialias = true };
         canvas.DrawLine(x, 0, x, height, paint);
     }
@@ -747,7 +837,7 @@ public partial class TimelineControl : UserControl
             if (IsExportRangeVisible(out var rangeStart, out var rangeEnd))
             {
                 var handle = ExportRangeGeometry.HitTestHandle(
-                    pos.X, pos.Y, rangeStart, rangeEnd, PixelsPerSecond, HeaderHeight);
+                    pos.X, pos.Y, rangeStart, rangeEnd, PixelsPerFrame, HeaderHeight);
                 if (handle == ExportRangeGeometry.RangeHandle.In)
                 {
                     _dragMode = DragMode.ExportIn;
@@ -769,7 +859,7 @@ public partial class TimelineControl : UserControl
                 return;
             }
             _dragMode = DragMode.Seek;
-            SeekRequested?.Invoke(this, pos.X / PixelsPerSecond);
+            SeekRequested?.Invoke(this, FrameAtPixel(pos.X));
             return;
         }
 
@@ -808,7 +898,7 @@ public partial class TimelineControl : UserControl
 
         // 空き領域はシーク扱い。ドラッグ中は再生ヘッドが追従する。
         _dragMode = DragMode.Seek;
-        SeekRequested?.Invoke(this, pos.X / PixelsPerSecond);
+        SeekRequested?.Invoke(this, FrameAtPixel(pos.X));
     }
 
     /// <summary>ドラッグ開始時点の状態を記録する（対象クリップ＋そのグループ全員＋リップル用の全クリップ開始位置）。</summary>
@@ -824,9 +914,9 @@ public partial class TimelineControl : UserControl
         if (!targets.Contains(clip))
             targets.Add(clip);
         foreach (var target in targets)
-            _dragOrigins[target] = (target.StartSeconds, target.DurationSeconds, target.InPointSeconds);
+            _dragOrigins[target] = (target.StartFrame, target.DurationFrames, target.InPointFrames);
         foreach (var any in Project.Tracks.SelectMany(t => t.Clips))
-            _dragAllStarts[any] = any.StartSeconds;
+            _dragAllStarts[any] = any.StartFrame;
     }
 
     /// <summary>ドラッグ対象（グループ含む）を開始時点の状態へ戻す。トリミング系は毎回のマウス移動で原点から適用し直す。</summary>
@@ -834,31 +924,34 @@ public partial class TimelineControl : UserControl
     {
         foreach (var (clip, origin) in _dragOrigins)
         {
-            clip.StartSeconds = origin.Start;
-            clip.DurationSeconds = origin.Duration;
-            clip.InPointSeconds = origin.InPoint;
+            clip.StartFrame = origin.Start;
+            clip.DurationFrames = origin.Duration;
+            clip.InPointFrames = origin.InPoint;
         }
         foreach (var (clip, start) in _dragAllStarts)
-            clip.StartSeconds = start;
+            clip.StartFrame = start;
     }
 
     /// <summary>
     /// スナップ候補を作る。マーカー・再生ヘッド・他クリップの端・先頭（SnapCalculator）に、
     /// 拍グリッド表示のときだけ拍（検出拍があればそちら、無ければ BPM グリッド）を
-    /// 対象時刻の近傍だけ足す。スナップが無効なら null（呼び出し側は吸着しない）。
+    /// 対象位置の近傍だけ足す。スナップが無効なら null（呼び出し側は吸着しない）。
+    /// 候補はすべてフレーム位置（double）。
     /// </summary>
-    private List<double>? BuildSnapCandidates(IReadOnlyCollection<Clip> excluded, double nearTimeSeconds, double nearTime2Seconds)
+    private List<double>? BuildSnapCandidates(IReadOnlyCollection<Clip> excluded, double nearFrame, double nearFrame2)
     {
         if (Project is null || SnapBox.IsChecked != true)
             return null;
-        var candidates = SnapCalculator.CollectSnapTimes(Project, excluded, PlayheadSeconds);
+        var candidates = SnapCalculator.CollectSnapPoints(Project, excluded, PlayheadFrame);
         if (GridMode == GridMode.Beat)
         {
-            var beats = DetectedBeatMap is { BeatTimes.Count: > 0 } detected
-                ? detected.BeatTimes
-                : BeatGridCalculator.GetBeatTimes(Project.Bpm, Project.BeatOffsetSeconds, Math.Max(Project.DurationSeconds, nearTime2Seconds + 1));
-            candidates = SnapCalculator.WithNearbyBeatTimes(candidates, beats, nearTimeSeconds, SnapToleranceSeconds);
-            candidates = SnapCalculator.WithNearbyBeatTimes(candidates, beats, nearTime2Seconds, SnapToleranceSeconds);
+            var fps = FrameTime.EffectiveFrameRate(Project.FrameRate);
+            IEnumerable<double> beats = DetectedBeatMap is { BeatTimes.Count: > 0 } detected
+                ? detected.BeatTimes.Select(t => t * fps)
+                : BeatGridFrames.GetBeatFrames(Project.Bpm, Project.BeatOffsetFrames,
+                    Math.Max(Project.DurationFrames, (long)Math.Ceiling(nearFrame2) + 1), Project.FrameRate);
+            candidates = SnapCalculator.WithNearbyBeatPoints(candidates, beats, nearFrame, SnapToleranceFrames);
+            candidates = SnapCalculator.WithNearbyBeatPoints(candidates, beats, nearFrame2, SnapToleranceFrames);
         }
         return candidates;
     }
@@ -876,11 +969,11 @@ public partial class TimelineControl : UserControl
                 EditStarted?.Invoke(this, EventArgs.Empty);
             }
             var rangePos = e.GetPosition(TimelineElement);
-            var seconds = Math.Max(0, rangePos.X / PixelsPerSecond);
+            var frame = FrameAtPixel(rangePos.X);
             if (_dragMode == DragMode.ExportIn)
-                ExportInDragged?.Invoke(this, seconds);
+                ExportInDragged?.Invoke(this, frame);
             else
-                ExportOutDragged?.Invoke(this, seconds);
+                ExportOutDragged?.Invoke(this, frame);
             InvalidateTimeline();
             return;
         }
@@ -888,7 +981,7 @@ public partial class TimelineControl : UserControl
         if (_dragMode == DragMode.Seek)
         {
             var seekPos = e.GetPosition(TimelineElement);
-            SeekRequested?.Invoke(this, seekPos.X / PixelsPerSecond);
+            SeekRequested?.Invoke(this, FrameAtPixel(seekPos.X));
             return;
         }
 
@@ -903,7 +996,7 @@ public partial class TimelineControl : UserControl
                 EditStarted?.Invoke(this, EventArgs.Empty);
             }
             var markerPos = e.GetPosition(TimelineElement);
-            _dragMarker.TimeSeconds = Math.Max(0, markerPos.X / PixelsPerSecond);
+            _dragMarker.Frame = FrameAtPixel(markerPos.X);
             Project.SortMarkers();
             InvalidateTimeline();
             return;
@@ -925,29 +1018,43 @@ public partial class TimelineControl : UserControl
         var grouped = dragTargets.Count > 1 || ClipGroups.IsGrouped(_dragClip);
         if (_dragMode == DragMode.Move)
         {
-            var requestedStart = (pos.X - _dragOffsetX) / PixelsPerSecond;
+            var requestedStart = (pos.X - _dragOffsetX) / PixelsPerFrame;
             var origin = _dragOrigins[_dragClip];
             if (grouped)
             {
-                // グループ移動：外接範囲の両端でスナップし、全員に同じ delta を適用する（相対位置を保つ）。
+                // グループ移動：外接範囲の両端でスナップし、全員に同じ delta（整数フレーム）を
+                // 適用する（相対位置を保つ）。
                 var groupStart = dragTargets.Min(c => _dragOrigins[c].Start);
                 var groupEnd = dragTargets.Max(c => _dragOrigins[c].Start + _dragOrigins[c].Duration);
                 var desiredGroupStart = groupStart + (requestedStart - origin.Start);
                 var candidates = BuildSnapCandidates(dragTargets, desiredGroupStart, desiredGroupStart + (groupEnd - groupStart));
                 var snappedGroupStart = candidates is null
                     ? desiredGroupStart
-                    : SnapCalculator.SnapMoveStart(desiredGroupStart, groupEnd - groupStart, candidates, SnapToleranceSeconds);
-                var delta = Math.Max(snappedGroupStart - groupStart, -groupStart);
+                    : SnapCalculator.SnapMoveStart(desiredGroupStart, groupEnd - groupStart, candidates, SnapToleranceFrames);
+                var delta = Math.Max(
+                    (long)Math.Round(snappedGroupStart - groupStart, MidpointRounding.AwayFromZero), -groupStart);
                 foreach (var target in dragTargets)
-                    target.StartSeconds = _dragOrigins[target].Start + delta;
+                    target.StartFrame = _dragOrigins[target].Start + delta;
             }
             else
             {
-                var candidates = BuildSnapCandidates(dragTargets, requestedStart, requestedStart + _dragClip.DurationSeconds);
+                // 縦ドラッグで別トラックの行へ入ったらトラック間移動する（段階A・A1）。
+                // 種別が合わない行では TryMoveClipToTrack が何もしないため元の
+                // トラックに留まる。グループ移動では行移動は行わない（従来どおり横移動のみ）。
+                var rowIndex = TrackIndexAtPosition(pos.Y);
+                if (rowIndex is { } row && row < Project.Tracks.Count)
+                {
+                    var targetTrack = Project.Tracks[row];
+                    var currentTrack = Project.Tracks.FirstOrDefault(t => t.Clips.Contains(_dragClip));
+                    if (currentTrack is not null && !ReferenceEquals(currentTrack, targetTrack))
+                        TimelineEditor.TryMoveClipToTrack(Project, _dragClip, targetTrack);
+                }
+                var candidates = BuildSnapCandidates(dragTargets, requestedStart, requestedStart + _dragClip.DurationFrames);
                 var newStart = candidates is null
                     ? requestedStart
-                    : SnapCalculator.SnapMoveStart(requestedStart, origin.Duration, candidates, SnapToleranceSeconds);
-                TimelineEditor.MoveClip(_dragClip, newStart);
+                    : SnapCalculator.SnapMoveStart(requestedStart, origin.Duration, candidates, SnapToleranceFrames);
+                TimelineEditor.MoveClip(_dragClip,
+                    Math.Max(0, (long)Math.Round(newStart, MidpointRounding.AwayFromZero)));
             }
         }
         else if (_dragMode == DragMode.Trim || _dragMode == DragMode.TrimStart)
@@ -961,30 +1068,32 @@ public partial class TimelineControl : UserControl
             {
                 if (_dragMode == DragMode.Trim)
                 {
-                    var requestedEnd = pos.X / PixelsPerSecond;
+                    var requestedEnd = pos.X / PixelsPerFrame;
                     var candidates = BuildSnapCandidates(dragTargets, requestedEnd, requestedEnd);
-                    var newEnd = candidates is null
+                    var snappedEnd = candidates is null
                         ? requestedEnd
-                        : SnapCalculator.SnapToNearest(requestedEnd, candidates, SnapToleranceSeconds) ?? requestedEnd;
+                        : SnapCalculator.SnapToNearest(requestedEnd, candidates, SnapToleranceFrames) ?? requestedEnd;
+                    var newEnd = (long)Math.Round(snappedEnd, MidpointRounding.AwayFromZero);
                     if (ripple && track is not null)
                         TimelineEditor.RippleTrimClipEnd(track, _dragClip, newEnd);
                     else if (grouped && ClipGroups.GetBounds(Project, _dragClip.GroupId) is { } bounds
-                        && Math.Abs(bounds.EndSeconds - _dragClip.EndSeconds) <= ClipGroups.EdgeToleranceSeconds)
+                        && bounds.EndFrame == _dragClip.EndFrame)
                         ClipGroups.TrimGroupEnd(Project, _dragClip.GroupId, newEnd);
                     else
                         TimelineEditor.TrimClipEnd(_dragClip, newEnd);
                 }
                 else
                 {
-                    var requestedStart = pos.X / PixelsPerSecond;
+                    var requestedStart = pos.X / PixelsPerFrame;
                     var candidates = BuildSnapCandidates(dragTargets, requestedStart, requestedStart);
-                    var newStart = candidates is null
+                    var snappedStart = candidates is null
                         ? requestedStart
-                        : SnapCalculator.SnapToNearest(requestedStart, candidates, SnapToleranceSeconds) ?? requestedStart;
+                        : SnapCalculator.SnapToNearest(requestedStart, candidates, SnapToleranceFrames) ?? requestedStart;
+                    var newStart = Math.Max(0, (long)Math.Round(snappedStart, MidpointRounding.AwayFromZero));
                     if (ripple && track is not null)
                         TimelineEditor.RippleTrimClipStart(track, _dragClip, newStart);
                     else if (grouped && ClipGroups.GetBounds(Project, _dragClip.GroupId) is { } bounds
-                        && Math.Abs(bounds.StartSeconds - _dragClip.StartSeconds) <= ClipGroups.EdgeToleranceSeconds)
+                        && bounds.StartFrame == _dragClip.StartFrame)
                         ClipGroups.TrimGroupStart(Project, _dragClip.GroupId, newStart);
                     else
                         TimelineEditor.TrimClipStart(_dragClip, newStart);

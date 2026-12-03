@@ -108,3 +108,63 @@ public static class BeatGridCalculator
     /// <summary>小節の先頭かどうか（4拍を1小節とする）。小節線を濃く描く判定に使う。</summary>
     public static bool IsBarStart(int beatIndex) => beatIndex >= 0 && beatIndex % 4 == 0;
 }
+
+/// <summary>
+/// プロジェクトの拍グリッドをフレームから導出する計算。
+/// 拍はフレームに従属する表示であり、1拍 = fps × 60 / BPM フレーム（一般に非整数）。
+/// 各拍の位置は「オフセット + n × 1拍フレーム」の乗算で求めるため、
+/// 割り切れない BPM でも整数化・加算の累積誤差で拍位置がずれていかない。
+/// 拍位置はフレーム空間の double で返す（描画・スナップ用）。
+/// </summary>
+public static class BeatGridFrames
+{
+    /// <summary>1拍の長さ（フレーム数、非整数あり得る）。</summary>
+    public static double FramesPerBeat(int frameRate, double bpm)
+    {
+        if (!double.IsFinite(bpm) || bpm <= 0)
+            throw new ArgumentOutOfRangeException(nameof(bpm), "BPMは0より大きくなければなりません。");
+        return FrameTime.EffectiveFrameRate(frameRate) * 60.0 / bpm;
+    }
+
+    /// <summary>指定区間 [0, durationFrames] の拍位置（フレーム、昇順）を返す。オフセット位置が0拍目。</summary>
+    public static List<double> GetBeatFrames(double bpm, long offsetFrames, long durationFrames, int frameRate)
+    {
+        var framesPerBeat = FramesPerBeat(frameRate, bpm);
+        var times = new List<double>();
+        for (var n = 0; ; n++)
+        {
+            var frame = offsetFrames + n * framesPerBeat;
+            if (frame > durationFrames)
+                break;
+            times.Add(frame);
+        }
+        return times;
+    }
+
+    /// <summary>フレーム位置が属する拍の番号（0始まり）。オフセットより前は-1。</summary>
+    public static int BeatIndexAtFrame(double frame, double bpm, long offsetFrames, int frameRate)
+    {
+        var framesPerBeat = FramesPerBeat(frameRate, bpm);
+        if (frame < offsetFrames)
+            return -1;
+        return (int)Math.Floor((frame - offsetFrames) / framesPerBeat);
+    }
+
+    /// <summary>
+    /// 最も近い拍位置（フレーム）を返す。許容範囲（フレーム）より遠ければ null。
+    /// スナップ判定に使う。
+    /// </summary>
+    public static double? SnapToBeatFrame(
+        double frame, double bpm, long offsetFrames, int frameRate, double toleranceFrames)
+    {
+        var framesPerBeat = FramesPerBeat(frameRate, bpm);
+        if (frame < offsetFrames)
+            return null;
+        var beats = (frame - offsetFrames) / framesPerBeat;
+        var nearest = Math.Round(beats) * framesPerBeat + offsetFrames;
+        return Math.Abs(nearest - frame) <= toleranceFrames ? nearest : null;
+    }
+
+    /// <summary>小節の先頭かどうか（4拍を1小節とする）。</summary>
+    public static bool IsBarStart(int beatIndex) => BeatGridCalculator.IsBarStart(beatIndex);
+}

@@ -26,8 +26,8 @@ public sealed class TemplateTests
             Name = "本編",
             Kind = ClipKind.Video,
             SourcePath = @"C:\素材\本編.mp4",
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             Effects = { new ClipEffect { Kind = EffectKind.Glow, Amount = 0.5, Radius = 10 } }
         });
         var text = project.AddTrack(TrackKind.Text, "テキスト 1");
@@ -36,10 +36,10 @@ public sealed class TemplateTests
             Name = "タイトル",
             Kind = ClipKind.Text,
             Text = "タイトル",
-            StartSeconds = 0,
-            DurationSeconds = 5
+            StartFrame = 0,
+            DurationFrames = 150
         });
-        project.AddMarker(4.0, "サビ");
+        project.AddMarker(120, "サビ");
         return project;
     }
 
@@ -202,8 +202,8 @@ public sealed class TemplateTests
         // 該当クリップは除かず、配置だけ残る（位置・長さ・エフェクトを保持）。
         var clip = result.Project.Tracks[0].Clips[0];
         Assert.Equal("本編", clip.Name);
-        Assert.Equal(0, clip.StartSeconds);
-        Assert.Equal(10, clip.DurationSeconds);
+        Assert.Equal(0, clip.StartFrame);
+        Assert.Equal(300, clip.DurationFrames);
         Assert.Single(clip.Effects);
         // テキストクリップは影響を受けない。
         Assert.Single(result.Project.Tracks[1].Clips);
@@ -235,8 +235,8 @@ public sealed class TemplateTests
             Name = "本編2",
             Kind = ClipKind.Video,
             SourcePath = @"C:\素材\本編.mp4",
-            StartSeconds = 10,
-            DurationSeconds = 5
+            StartFrame = 300,
+            DurationFrames = 150
         });
         TemplateStore.Save("MV用", project, temp.Dir);
 

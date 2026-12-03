@@ -477,8 +477,8 @@ public sealed class TextAnimationTests
             Name = "テキスト",
             Kind = ClipKind.Text,
             Text = "こんにちは",
-            StartSeconds = 0,
-            DurationSeconds = 5,
+            StartFrame = 0,
+            DurationFrames = 150,
             AnimationIn = new TextAnimation
             {
                 Kind = TextAnimationKind.Slide,
@@ -558,13 +558,13 @@ public sealed class TextAnimationTests
         {
             Kind = ClipKind.Text,
             Text = "abc",
-            StartSeconds = 2,
-            DurationSeconds = 10,
+            StartFrame = 60,
+            DurationFrames = 300,
             AnimationIn = FadeIn(duration: 1, easing: TextAnimationEasing.EaseOut)
         };
 
         // local 0.5、EaseOut で p=0.75 → 不透明度 0.75。
-        var state = TimelineEvaluator.EvaluateClip(clip, 2.5);
+        var state = TimelineEvaluator.EvaluateClip(clip, 75);
         Assert.Equal(0.75, state.TextAnimation.Opacity, 9);
         Assert.False(state.TextAnimation.IsIdentity);
     }
@@ -577,13 +577,13 @@ public sealed class TextAnimationTests
         {
             Kind = ClipKind.Text,
             Text = "a\U0001F600b",
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             AnimationIn = new TextAnimation { Kind = TextAnimationKind.Typewriter, DurationSeconds = 1 }
         };
 
         // local 0.5：floor(0.5 * 3) = 1 文字。
-        var state = TimelineEvaluator.EvaluateClip(clip, 0.5);
+        var state = TimelineEvaluator.EvaluateClip(clip, 15);
         Assert.Equal(1, state.TextAnimation.VisibleCharCount);
     }
 
@@ -593,12 +593,12 @@ public sealed class TextAnimationTests
         var clip = new Clip
         {
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             AnimationIn = FadeIn()
         };
 
-        var state = TimelineEvaluator.EvaluateClip(clip, 0.5);
+        var state = TimelineEvaluator.EvaluateClip(clip, 15);
         Assert.True(state.TextAnimation.IsIdentity);
     }
 }

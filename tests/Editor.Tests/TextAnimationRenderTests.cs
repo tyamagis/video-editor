@@ -41,8 +41,8 @@ public sealed class TextAnimationRenderTests
         var clip = new Clip
         {
             Kind = ClipKind.Text,
-            StartSeconds = 0,
-            DurationSeconds = durationSeconds,
+            StartFrame = 0,
+            DurationFrames = (long)(durationSeconds * 30),
             Text = text,
             FontFamily = string.Empty,
             FontSize = fontSize,
@@ -62,7 +62,7 @@ public sealed class TextAnimationRenderTests
         var project = new EditorProject { Width = Width, Height = Height, FrameRate = 30 };
         project.Tracks.Add(new Track { Clips = { clip } });
         renderer ??= new TimelineFrameRenderer(new WhiteFrameSource());
-        return await renderer.RenderFrameAsync(project, timeSeconds, Width, Height);
+        return await renderer.RenderFrameAsync(project, timeSeconds * 30, Width, Height);
     }
 
     /// <summary>2枚のビットマップが全画素一致すること。</summary>

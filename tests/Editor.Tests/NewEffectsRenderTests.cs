@@ -97,14 +97,14 @@ public sealed class NewEffectsRenderTests
         var clip = new Clip
         {
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             SourcePath = pattern
         };
         clip.Effects.Add(effect);
         project.Tracks.Add(new Track { Clips = { clip } });
         var renderer = new TimelineFrameRenderer(new PatternFrameSource());
-        return await renderer.RenderFrameAsync(project, timeSeconds, Width, Height);
+        return await renderer.RenderFrameAsync(project, timeSeconds * 30, Width, Height);
     }
 
     /// <summary>
@@ -118,23 +118,23 @@ public sealed class NewEffectsRenderTests
         var below = new Clip
         {
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             SourcePath = "pattern-white"
         };
         project.Tracks.Add(new Track { Clips = { below } });
         var clip = new Clip
         {
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             SourcePath = pattern
         };
         foreach (var effect in effects)
             clip.Effects.Add(effect);
         project.Tracks.Add(new Track { Clips = { clip } });
         var renderer = new TimelineFrameRenderer(new PatternFrameSource());
-        return await renderer.RenderFrameAsync(project, timeSeconds, Width, Height);
+        return await renderer.RenderFrameAsync(project, timeSeconds * 30, Width, Height);
     }
 
     private static async Task<SKBitmap> RenderPlainAsync(string pattern = "pattern-circle")

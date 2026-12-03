@@ -17,8 +17,8 @@ public sealed class MarkerTests
         {
             Name = "クリップ1",
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10
+            StartFrame = 0,
+            DurationFrames = 300
         });
         return project;
     }
@@ -30,11 +30,11 @@ public sealed class MarkerTests
     public void AddMarker_KeepsSortedOrder()
     {
         var project = SampleProject();
-        project.AddMarker(10, "C");
-        project.AddMarker(5, "A");
-        project.AddMarker(7, "B");
+        project.AddMarker(300, "C");
+        project.AddMarker(150, "A");
+        project.AddMarker(210, "B");
 
-        Assert.Equal(new[] { 5.0, 7.0, 10.0 }, project.Markers.Select(m => m.TimeSeconds));
+        Assert.Equal(new[] { 150L, 210L, 300L }, project.Markers.Select(m => m.Frame));
         Assert.Equal(new[] { "A", "B", "C" }, project.Markers.Select(m => m.Name));
     }
 
@@ -43,8 +43,8 @@ public sealed class MarkerTests
     public void AddMarker_SameTime_AppendedAfterExisting()
     {
         var project = SampleProject();
-        var first = project.AddMarker(5, "最初");
-        var second = project.AddMarker(5, "次");
+        var first = project.AddMarker(150, "最初");
+        var second = project.AddMarker(150, "次");
 
         Assert.Equal(new[] { first, second }, project.Markers);
     }
@@ -54,9 +54,9 @@ public sealed class MarkerTests
     public void AddMarker_NegativeTime_ClampedToZero()
     {
         var project = SampleProject();
-        var marker = project.AddMarker(-3, "先頭");
+        var marker = project.AddMarker(-90, "先頭");
 
-        Assert.Equal(0, marker.TimeSeconds);
+        Assert.Equal(0, marker.Frame);
     }
 
     /// <summary>代入時は時刻順に並べ替えられ、null は空リストになること。</summary>
@@ -66,11 +66,11 @@ public sealed class MarkerTests
         var project = SampleProject();
         project.Markers = new List<Marker>
         {
-            new() { TimeSeconds = 9, Name = "C" },
-            new() { TimeSeconds = 1, Name = "A" }
+            new() { Frame = 270, Name = "C" },
+            new() { Frame = 30, Name = "A" }
         };
 
-        Assert.Equal(new[] { 1.0, 9.0 }, project.Markers.Select(m => m.TimeSeconds));
+        Assert.Equal(new[] { 30L, 270L }, project.Markers.Select(m => m.Frame));
 
         project.Markers = null!;
 
@@ -83,13 +83,13 @@ public sealed class MarkerTests
     public void SortMarkers_RestoresOrderAfterDirectEdit()
     {
         var project = SampleProject();
-        var a = project.AddMarker(2, "A");
-        project.AddMarker(5, "B");
-        a.TimeSeconds = 8; // 直接書き換え（順序が崩れる）。
+        var a = project.AddMarker(60, "A");
+        project.AddMarker(150, "B");
+        a.Frame = 240; // 直接書き換え（順序が崩れる）。
 
         project.SortMarkers();
 
-        Assert.Equal(new[] { 5.0, 8.0 }, project.Markers.Select(m => m.TimeSeconds));
+        Assert.Equal(new[] { 150L, 240L }, project.Markers.Select(m => m.Frame));
     }
 
     // ---- 削除 ----
@@ -99,8 +99,8 @@ public sealed class MarkerTests
     public void RemoveMarker_RemovesOnlyThatMarker()
     {
         var project = SampleProject();
-        var a = project.AddMarker(2, "A");
-        var b = project.AddMarker(5, "B");
+        var a = project.AddMarker(60, "A");
+        var b = project.AddMarker(150, "B");
 
         Assert.True(project.RemoveMarker(a));
         Assert.Equal(new[] { b }, project.Markers);
@@ -114,14 +114,14 @@ public sealed class MarkerTests
     public void NextMarkerAfter_ReturnsFirstMarkerAfterTime()
     {
         var project = SampleProject();
-        project.AddMarker(2, "A");
-        project.AddMarker(5, "B");
-        project.AddMarker(8, "C");
+        project.AddMarker(60, "A");
+        project.AddMarker(150, "B");
+        project.AddMarker(240, "C");
 
-        Assert.Equal("B", project.NextMarkerAfter(3)?.Name);
-        Assert.Equal("C", project.NextMarkerAfter(5)?.Name); // ちょうど 5s の B は「次」ではないので、次は 8s の C。
-        Assert.Null(project.NextMarkerAfter(8));
-        Assert.Null(project.NextMarkerAfter(100));
+        Assert.Equal("B", project.NextMarkerAfter(90)?.Name);
+        Assert.Equal("C", project.NextMarkerAfter(150)?.Name); // ちょうど 150 フレームの B は「次」ではないので、次は 240 フレームの C。
+        Assert.Null(project.NextMarkerAfter(240));
+        Assert.Null(project.NextMarkerAfter(3000));
     }
 
     /// <summary>前のマーカーは、指定時刻より前にある最後のもの。ちょうど同じ時刻のものは含めない。</summary>
@@ -129,13 +129,13 @@ public sealed class MarkerTests
     public void PreviousMarkerBefore_ReturnsLastMarkerBeforeTime()
     {
         var project = SampleProject();
-        project.AddMarker(2, "A");
-        project.AddMarker(5, "B");
-        project.AddMarker(8, "C");
+        project.AddMarker(60, "A");
+        project.AddMarker(150, "B");
+        project.AddMarker(240, "C");
 
-        Assert.Equal("B", project.PreviousMarkerBefore(7)?.Name);
-        Assert.Equal("A", project.PreviousMarkerBefore(5)?.Name); // ちょうど 5s の B は「前」ではない。
-        Assert.Null(project.PreviousMarkerBefore(2));
+        Assert.Equal("B", project.PreviousMarkerBefore(210)?.Name);
+        Assert.Equal("A", project.PreviousMarkerBefore(150)?.Name); // ちょうど 150 フレームの B は「前」ではない。
+        Assert.Null(project.PreviousMarkerBefore(60));
         Assert.Null(project.PreviousMarkerBefore(0));
     }
 
@@ -146,7 +146,7 @@ public sealed class MarkerTests
         var project = SampleProject();
 
         Assert.Null(project.NextMarkerAfter(0));
-        Assert.Null(project.PreviousMarkerBefore(10));
+        Assert.Null(project.PreviousMarkerBefore(300));
     }
 
     // ---- 保存・読み込み ----
@@ -156,15 +156,15 @@ public sealed class MarkerTests
     public void Serialize_RoundTrip_PreservesMarkers()
     {
         var project = SampleProject();
-        project.AddMarker(2.5, "イントロ");
-        project.AddMarker(30, "サビ");
+        project.AddMarker(75, "イントロ");
+        project.AddMarker(900, "サビ");
 
         var restored = ProjectStore.Deserialize(ProjectStore.Serialize(project));
 
         Assert.Equal(2, restored.Markers.Count);
-        Assert.Equal(2.5, restored.Markers[0].TimeSeconds, 9);
+        Assert.Equal(75, restored.Markers[0].Frame); // 2.5秒 @30fps
         Assert.Equal("イントロ", restored.Markers[0].Name);
-        Assert.Equal(30, restored.Markers[1].TimeSeconds, 9);
+        Assert.Equal(900, restored.Markers[1].Frame);
         Assert.Equal("サビ", restored.Markers[1].Name);
     }
 
@@ -214,13 +214,13 @@ public sealed class MarkerTests
         using var temp = new TempDirectory();
         var projectPath = temp.File("MyProject.veproj");
         var project = SampleProject();
-        project.AddMarker(12.25, "ドロップ");
+        project.AddMarker(368, "ドロップ"); // 12.25秒＝367.5フレーム→最寄りの368フレーム
 
         ProjectStore.Save(projectPath, project);
         var loaded = ProjectStore.Load(projectPath);
 
         Assert.Single(loaded.Markers);
-        Assert.Equal(12.25, loaded.Markers[0].TimeSeconds, 9);
+        Assert.Equal(368, loaded.Markers[0].Frame);
         Assert.Equal("ドロップ", loaded.Markers[0].Name);
     }
 }

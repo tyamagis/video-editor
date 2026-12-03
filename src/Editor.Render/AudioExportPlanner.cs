@@ -24,11 +24,12 @@ internal sealed class AudioExportPlanner
         _activityProvider = activityProvider;
     }
 
-    /// <summary>書き出し範囲に入る音声つきクリップの入力計画を作る。音声が無ければ MapLabel は null。</summary>
+    /// <summary>書き出し範囲（フレーム）に入る音声つきクリップの入力計画を作る。音声が無ければ MapLabel は null。範囲の重なり判定はフレームで行い、秒への換算はフィルタ生成の境界でのみ行う。</summary>
     public async Task<(List<AudioInput> Inputs, string? MapLabel)> BuildAudioPlanAsync(
-        EditorProject project, double startSeconds, double endSeconds, CancellationToken ct)
+        EditorProject project, long startFrame, long endFrame, CancellationToken ct)
     {
         var inputs = new List<AudioInput>();
+        var fps = FrameTime.EffectiveFrameRate(project.FrameRate);
 
         // ミュートされたクリップ（クリップ単位・トラック単位のどちらか）は
         // 計画に入れない。トラックの文脈が要るため、潰さずに組で持つ。
@@ -36,8 +37,8 @@ internal sealed class AudioExportPlanner
             .SelectMany(t => t.Clips.Select(c => (Track: t, Clip: c)))
             .Where(x => !x.Clip.IsMuted && !x.Track.IsMuted
                         && !string.IsNullOrEmpty(x.Clip.SourcePath)
-                        && x.Clip.EndSeconds > startSeconds && x.Clip.StartSeconds < endSeconds)
-            .OrderBy(x => x.Clip.StartSeconds)
+                        && x.Clip.EndFrame > startFrame && x.Clip.StartFrame < endFrame)
+            .OrderBy(x => x.Clip.StartFrame)
             .ToList();
 
         var index = 1; // 0 は映像（標準入力）なので音声は 1 から。
@@ -57,19 +58,19 @@ internal sealed class AudioExportPlanner
             if (info is null || !info.HasAudio)
                 continue;
 
-            var overlapStart = Math.Max(clip.StartSeconds, startSeconds);
-            var overlapEnd = Math.Min(clip.EndSeconds, endSeconds);
+            var overlapStart = Math.Max(clip.StartFrame, startFrame);
+            var overlapEnd = Math.Min(clip.EndFrame, endFrame);
             if (overlapEnd <= overlapStart)
                 continue;
 
             // 書き出し範囲と重なる部分の素材範囲。素材時刻の写像はプレビューと同じ
             // Clip.GetSourceTimeSeconds（速度・逆再生を含む）を使う。
             // 逆再生では開始側と終了側が入れ替わるため、小さい方を開始にする。
-            var mappedStart = clip.GetSourceTimeSeconds(overlapStart);
-            var mappedEnd = clip.GetSourceTimeSeconds(overlapEnd);
+            var mappedStart = clip.GetSourceTimeSeconds(overlapStart, fps);
+            var mappedEnd = clip.GetSourceTimeSeconds(overlapEnd, fps);
             var sourceStart = Math.Min(mappedStart, mappedEnd);
             var sourceEnd = Math.Max(mappedStart, mappedEnd);
-            var delayMs = (long)Math.Round((overlapStart - startSeconds) * 1000);
+            var delayMs = (long)Math.Round((overlapStart - startFrame) * 1000.0 / fps);
             var label = $"a{index}";
             // ノーマライズが有効なクリップは、クリップの使用範囲のピークから
             // ゲインを計算する（プレビューと同じ計算・同じ提供口。ピークは
@@ -81,7 +82,7 @@ internal sealed class AudioExportPlanner
                 try
                 {
                     var peak = await _peakProvider
-                        .GetPeakAsync(clip.SourcePath, clip.InPointSeconds, clip.SourceDurationSeconds, ct)
+                        .GetPeakAsync(clip.SourcePath, clip.GetInPointSeconds(fps), clip.GetSourceDurationSeconds(fps), ct)
                         .ConfigureAwait(false);
                     if (peak.Available)
                         normalizeGain = AudioNormalizer.ComputeGain(peak.PeakLinear, clip.NormalizeTargetDb);
@@ -95,17 +96,17 @@ internal sealed class AudioExportPlanner
             // 鳴っている区間を解析してタイムラインへ写す（プレビューと同じ提供口・
             // 同じ Core 計算）。測れなければ区間は空になり、フェードだけが効く。
             IReadOnlyList<GainBreakpoint>? envelope = null;
-            if (AudioGainEnvelope.HasEnvelope(clip, Array.Empty<AudioSegment>())
+            if (AudioGainEnvelope.HasEnvelope(clip, Array.Empty<AudioSegment>(), fps)
                 || clip.DuckingRole == DuckingRole.Target)
             {
                 var triggerIntervals = await CollectTriggerIntervalsAsync(project, clip, ct)
                     .ConfigureAwait(false);
-                if (AudioGainEnvelope.HasEnvelope(clip, triggerIntervals))
-                    envelope = AudioGainEnvelope.BuildBreakpoints(clip, triggerIntervals);
+                if (AudioGainEnvelope.HasEnvelope(clip, triggerIntervals, fps))
+                    envelope = AudioGainEnvelope.BuildBreakpoints(clip, triggerIntervals, fps);
             }
             // フィルタ（ノイズ除去・ノーマライズ・切り出し・逆再生・遅延）は BuildClipFilter が作る。
             var filter = BuildClipFilter(index, clip, sourceStart, sourceEnd, delayMs, label, normalizeGain,
-                envelope, overlapStart - clip.StartSeconds);
+                envelope, (overlapStart - clip.StartFrame) / (double)fps);
             inputs.Add(new AudioInput(clip.SourcePath, filter, label));
             index++;
         }
@@ -127,6 +128,7 @@ internal sealed class AudioExportPlanner
     {
         if (target.DuckingRole != DuckingRole.Target || _activityProvider is null)
             return new List<AudioSegment>();
+        var fps = FrameTime.EffectiveFrameRate(project.FrameRate);
 
         var segmentsByTrigger = new Dictionary<string, IReadOnlyList<AudioSegment>>();
         foreach (var trigger in project.Tracks.SelectMany(t => t.Clips)
@@ -136,8 +138,8 @@ internal sealed class AudioExportPlanner
             try
             {
                 segmentsByTrigger[trigger.Id] = await _activityProvider
-                    .GetActiveSegmentsAsync(trigger.SourcePath, trigger.InPointSeconds,
-                        trigger.SourceDurationSeconds, target.DuckingThresholdDb, ct)
+                    .GetActiveSegmentsAsync(trigger.SourcePath, trigger.GetInPointSeconds(fps),
+                        trigger.GetSourceDurationSeconds(fps), target.DuckingThresholdDb, ct)
                     .ConfigureAwait(false);
             }
             catch
@@ -147,7 +149,8 @@ internal sealed class AudioExportPlanner
         }
         return AudioGainEnvelope.CollectTriggerIntervals(
             project, target,
-            trigger => segmentsByTrigger.TryGetValue(trigger.Id, out var s) ? s : Array.Empty<AudioSegment>());
+            trigger => segmentsByTrigger.TryGetValue(trigger.Id, out var s) ? s : Array.Empty<AudioSegment>(),
+            fps);
     }
 
     /// <summary>

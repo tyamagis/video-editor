@@ -37,25 +37,39 @@ public partial class MainWindow : Window
     {
         _viewModel = (MainViewModel)DataContext;
         BuildAutosaveIntervalMenu();
+        BuildEffectMenus();
 
         TimelineControl.Project = _viewModel.Project;
         TimelineControl.GridMode = _viewModel.GridMode;
         TimelineControl.ShowWaveform = _viewModel.ShowWaveform;
         TimelineControl.WaveformProvider = clip => _viewModel.GetWaveform(clip.SourcePath);
 
-        TimelineControl.SeekRequested += (_, time) => _viewModel.PlayheadSeconds = time;
+        TimelineControl.SeekRequested += (_, frame) => _viewModel.PlayheadFrame = frame;
         TimelineControl.SeekDragFinished += (_, _) => _viewModel.RestartAudioIfPlaying();
         TimelineControl.MediaDropped += (_, drop) =>
         {
             var item = _viewModel.MediaItems.FirstOrDefault(m => m.SourcePath == drop.SourcePath);
             if (item is not null)
-                _viewModel.AddMediaToTimeline(item, drop.TimeSeconds);
+                _viewModel.AddMediaToTimeline(item, drop.Frame, drop.TrackIndex);
         };
+        TimelineControl.FilesDropped += async (_, drop) =>
+        {
+            try
+            {
+                await _viewModel.HandleDroppedFilesAsync(drop.Paths, drop.Frame, drop.TrackIndex)
+                    .ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                _viewModel.StatusMessage = $"ドロップしたファイルの配置に失敗しました：{ex.Message}";
+            }
+        };
+        TimelineControl.AddTrackRequested += (_, kind) => _viewModel.AddTrack(kind);
         TimelineControl.ClipSelected += (_, clip) => _viewModel.SelectedClip = clip;
         TimelineControl.ClipToggleRequested += (_, clip) => _viewModel.ToggleClipSelection(clip);
         TimelineControl.MarkerSelected += (_, marker) => _viewModel.SelectMarker(marker);
-        TimelineControl.ExportInDragged += (_, time) => _viewModel.ExportInSeconds = time;
-        TimelineControl.ExportOutDragged += (_, time) => _viewModel.ExportOutSeconds = time;
+        TimelineControl.ExportInDragged += (_, frame) => _viewModel.ExportInFrame = frame;
+        TimelineControl.ExportOutDragged += (_, frame) => _viewModel.ExportOutFrame = frame;
         TimelineControl.AddMarkerRequested += (_, _) => _viewModel.AddMarkerAtPlayhead();
         TimelineControl.PreviousMarkerRequested += (_, _) => _viewModel.JumpToPreviousMarker();
         TimelineControl.NextMarkerRequested += (_, _) => _viewModel.JumpToNextMarker();
@@ -64,7 +78,7 @@ public partial class MainWindow : Window
         TimelineControl.TimelineChanged += (_, _) =>
         {
             _viewModel.NotifyTimelineChanged();
-            // マーカーのドラッグなどで時刻が変わったとき、一覧の表示も合わせる。
+            // マーカーのドラッグなどで位置が変わったとき、一覧の表示も合わせる。
             _viewModel.RefreshMarkerRows();
         };
         TimelineControl.GridModeChanged += (_, _) => _viewModel.GridMode = TimelineControl.GridMode;
@@ -89,9 +103,9 @@ public partial class MainWindow : Window
 
     private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.PlayheadSeconds))
+        if (e.PropertyName == nameof(MainViewModel.PlayheadFrame))
         {
-            TimelineControl.PlayheadSeconds = _viewModel.PlayheadSeconds;
+            TimelineControl.PlayheadFrame = _viewModel.PlayheadFrame;
             TimelineControl.InvalidateTimeline();
         }
         else if (e.PropertyName == nameof(MainViewModel.Project))
@@ -123,6 +137,12 @@ public partial class MainWindow : Window
             TimelineControl.SelectedMarker = _viewModel.SelectedMarker?.Marker;
             TimelineControl.InvalidateTimeline();
         }
+        else if (e.PropertyName == nameof(MainViewModel.ShowWaveform))
+        {
+            // グリッドと同じ同期パターン（ViewModel → コントロール）。
+            // メニューの波形表示チェックも ViewModel 経由でここへ届く。
+            TimelineControl.ShowWaveform = _viewModel.ShowWaveform;
+        }
         else if (e.PropertyName == nameof(MainViewModel.ShowSpectrum))
         {
             PreviewControl.ShowSpectrum = _viewModel.ShowSpectrum;
@@ -143,7 +163,7 @@ public partial class MainWindow : Window
         try
         {
             var maxSize = GetPreviewDisplaySize();
-            var bitmap = await _viewModel.RenderPreviewAsync(_viewModel.PlayheadSeconds, maxSize).ConfigureAwait(true);
+            var bitmap = await _viewModel.RenderPreviewAsync(_viewModel.PlayheadFrame, maxSize).ConfigureAwait(true);
             PreviewControl.Bitmap = bitmap;
             PreviewControl.InvalidatePreview();
         }
@@ -173,6 +193,9 @@ public partial class MainWindow : Window
         // テキスト入力中・コンボボックス操作中・チェックボックス操作中はショートカットを無効化する。
         if (Keyboard.FocusedElement is TextBox or ComboBox or CheckBox)
             return;
+        // 矢印・Home/End はスライダーやリストが自前で使うキーなので、
+        // それらにフォーカスがあるときはトランスポート側で横取りしない。
+        var focusUsesNavigationKeys = Keyboard.FocusedElement is Slider or ListBox or ListBoxItem;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && e.Key == Key.G)
             _viewModel.UngroupSelectedClip();
         else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key == Key.G)
@@ -199,6 +222,14 @@ public partial class MainWindow : Window
             _viewModel.Undo();
         else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key == Key.Y)
             _viewModel.Redo();
+        else if (!focusUsesNavigationKeys && e.Key == Key.Home)
+            _viewModel.GoToStart();
+        else if (!focusUsesNavigationKeys && e.Key == Key.End)
+            _viewModel.GoToEnd();
+        else if (!focusUsesNavigationKeys && e.Key == Key.Left)
+            _viewModel.StepFrame(-1);
+        else if (!focusUsesNavigationKeys && e.Key == Key.Right)
+            _viewModel.StepFrame(1);
     }
 
     /// <summary>Space で再生・停止を切り替える。テキスト入力中とコンボボックス操作中、チェックボックス操作中は除外する。</summary>
@@ -494,6 +525,74 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// 選択クリップの単独書き出し：トリガー指定ダイアログ → 書き出し設定
+    /// ダイアログ（全体ミックスと共通）→ 保存先 → ViewModel の単一クリップ
+    /// 書き出し。素材の無いクリップ（テキスト・可視化・単色）は単独書き出しの
+    /// 対象外のため、その旨を知らせる。
+    /// </summary>
+    private async void ExportSingleClipMenu_Click(object sender, RoutedEventArgs e)
+    {
+        var clip = _viewModel.SelectedClip;
+        if (clip is null)
+        {
+            MessageBox.Show("書き出すクリップが選択されていません。", "単独書き出し",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (string.IsNullOrEmpty(clip.SourcePath))
+        {
+            MessageBox.Show("素材ファイルを持たないクリップは単独で書き出せません。", "単独書き出し",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var candidates = _viewModel.DuckingTriggerCandidates(clip)
+            .Select(c => (Clip: c, Label: $"{TrackNameOf(c)} / {c.Name}"))
+            .ToList();
+        var triggerDialog = new SingleClipExportDialog(clip.Name, candidates) { Owner = this };
+        if (triggerDialog.ShowDialog() != true)
+            return;
+
+        var presetStore = ExportPresetStore.Load();
+        var exportDialog = new ExportDialog(presetStore) { Owner = this };
+        if (exportDialog.ShowDialog() != true)
+            return;
+
+        var dialog = new SaveFileDialog
+        {
+            Filter = "MP4 動画|*.mp4",
+            FileName = $"{clip.Name}.mp4"
+        };
+        if (dialog.ShowDialog() != true)
+            return;
+
+        _viewModel.StatusMessage = "書き出しています…";
+        try
+        {
+            var progress = new Progress<double>(p =>
+                _viewModel.StatusMessage = $"書き出し中… {p:P0}");
+            await _viewModel.ExportSingleClipAsync(
+                    clip, dialog.FileName, exportDialog.Settings, progress,
+                    duckingTrigger: triggerDialog.SelectedTrigger)
+                .ConfigureAwait(true);
+            var doneMessage = $"書き出しました：{dialog.FileName}";
+            _viewModel.StatusMessage = doneMessage;
+            MessageBox.Show(doneMessage, "書き出し完了",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            _viewModel.StatusMessage = $"書き出しに失敗しました：{ex.Message}";
+            MessageBox.Show($"書き出しに失敗しました：{ex.Message}", "エラー",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    /// <summary>クリップの属するトラック名（トリガー候補の表示用）。</summary>
+    private string TrackNameOf(Clip clip)
+        => _viewModel.Project.Tracks.FirstOrDefault(t => t.Clips.Contains(clip))?.Name ?? "";
+
     private void ExportInMenu_Click(object sender, RoutedEventArgs e) => _viewModel.SetExportInAtPlayhead();
 
     private void ExportOutMenu_Click(object sender, RoutedEventArgs e) => _viewModel.SetExportOutAtPlayhead();
@@ -532,7 +631,9 @@ public partial class MainWindow : Window
         if (fileDialog.ShowDialog() != true)
             return;
 
-        var dialog = new LyricsImportDialog(fileDialog.SafeFileName, _viewModel.PlayheadSeconds)
+        var dialog = new LyricsImportDialog(fileDialog.SafeFileName,
+            Editor.Core.FrameTime.ToSeconds(_viewModel.PlayheadFrame, _viewModel.Project.FrameRate),
+            Editor.Core.LyricsFileReader.IsLrcFile(fileDialog.FileName))
         {
             Owner = this
         };
@@ -586,10 +687,43 @@ public partial class MainWindow : Window
     private void AddVisualizationClipButton_Click(object sender, RoutedEventArgs e)
         => _viewModel.AddVisualizationClip(_viewModel.NewVisualizationKind);
 
+    private void AddSolidColorClipButton_Click(object sender, RoutedEventArgs e)
+        => _viewModel.AddSolidColorClip();
+
+    private void AddSolidColorClipMenu_Click(object sender, RoutedEventArgs e)
+        => _viewModel.AddSolidColorClip();
+
     private void DeleteEffectButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: EffectRow row })
             _viewModel.DeleteEffect(row);
+    }
+
+    private void AddTrackEffectButton_Click(object sender, RoutedEventArgs e)
+        => _viewModel.AddTrackEffect(_viewModel.NewTrackEffectKind);
+
+    private void DeleteTrackEffectButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: EffectRow row })
+            _viewModel.DeleteTrackEffect(row);
+    }
+
+    private void AddTrackKeyframeButton_Click(object sender, RoutedEventArgs e)
+        => _viewModel.AddTrackKeyframeAtPlayhead();
+
+    private void DeleteTrackKeyframeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: TrackKeyframeRow row })
+            _viewModel.DeleteTrackKeyframe(row);
+    }
+
+    private void AddTrackAudioBindingButton_Click(object sender, RoutedEventArgs e)
+        => _viewModel.AddTrackAudioBinding();
+
+    private void DeleteTrackAudioBindingButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: AudioBindingRow row })
+            _viewModel.DeleteTrackAudioBinding(row);
     }
 
     /// <summary>LUTエフェクトの .cube ファイルを選ぶ。キャンセルすれば何もしない。</summary>
@@ -643,5 +777,145 @@ public partial class MainWindow : Window
         if (_viewModel is null || PreviewResBox.SelectedIndex < 0)
             return;
         _viewModel.PreviewResolution = (PreviewResolution)PreviewResBox.SelectedIndex;
+    }
+
+    // ---- メニューバー（Phase 1 UI改善：全機能をメニューにも載せる） ----
+    // ここにあるのは既存コマンド／ViewModel メソッドへの配線だけ。
+    // インスペクタやツールバーのボタンと全く同じ入口を呼ぶ。
+
+    /// <summary>選択中のマーカーを削除する（メニュー）。未選択なら ViewModel 側で何もしない。</summary>
+    private void DeleteSelectedMarkerMenu_Click(object sender, RoutedEventArgs e)
+        => _viewModel.DeleteSelectedMarker();
+
+    /// <summary>
+    /// 表示メニューが開かれたら、コード側で状態を持つ項目（グリッド・スナップ・
+    /// プレビュー解像度）のチェックを現在値に合わせ直す。
+    /// </summary>
+    private void ViewMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        RefreshGridModeChecks();
+        SnapMenuItem.IsChecked = TimelineControl.SnapEnabled;
+        RefreshPreviewResolutionChecks();
+    }
+
+    /// <summary>グリッド表示（フレーム／秒／拍）を切り替える。実体は ViewModel の GridMode（タイムラインへは PropertyChanged 経由で同期される）。</summary>
+    private void GridModeMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string tag }
+            && Enum.TryParse<GridMode>(tag, out var mode))
+        {
+            _viewModel.GridMode = mode;
+            RefreshGridModeChecks();
+        }
+    }
+
+    /// <summary>グリッドサブメニューのチェックを、今の GridMode に合わせ直す。</summary>
+    private void RefreshGridModeChecks()
+    {
+        foreach (var obj in GridModeMenu.Items)
+        {
+            if (obj is MenuItem item && item.Tag is string tag
+                && Enum.TryParse<GridMode>(tag, out var mode))
+                item.IsChecked = _viewModel.GridMode == mode;
+        }
+    }
+
+    /// <summary>スナップの切り替え（メニュー）。実体はタイムライン側のチェックボックス（TimelineControl.SnapEnabled）。</summary>
+    private void SnapMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem item)
+            TimelineControl.SnapEnabled = item.IsChecked;
+    }
+
+    /// <summary>
+    /// プレビュー解像度を切り替える（メニュー）。ツールバーのコンボと同じ入口
+    /// （SelectedIndex の変更 → SelectionChanged → ViewModel）を通すので、表示もずれない。
+    /// </summary>
+    private void PreviewResolutionMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string tag } && int.TryParse(tag, out var index))
+        {
+            PreviewResBox.SelectedIndex = index;
+            RefreshPreviewResolutionChecks();
+        }
+    }
+
+    /// <summary>プレビュー解像度サブメニューのチェックを、今の選択に合わせ直す。</summary>
+    private void RefreshPreviewResolutionChecks()
+    {
+        foreach (var obj in PreviewResolutionMenu.Items)
+        {
+            if (obj is MenuItem item && item.Tag is string tag && int.TryParse(tag, out var index))
+                item.IsChecked = PreviewResBox.SelectedIndex == index;
+        }
+    }
+
+    /// <summary>可視化クリップを追加する（メニュー）。ツールバーの「可視化追加」と同じ ViewModel メソッドへ、種類だけを直接渡す。</summary>
+    private void AddVisualizationMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: VisualizationKind kind })
+            _viewModel.AddVisualizationClip(kind);
+    }
+
+    private void AddVideoTrackMenu_Click(object sender, RoutedEventArgs e)
+        => _viewModel.AddTrack(TrackKind.Video);
+
+    private void AddAudioTrackMenu_Click(object sender, RoutedEventArgs e)
+        => _viewModel.AddTrack(TrackKind.Audio);
+
+    private void AddTextTrackMenu_Click(object sender, RoutedEventArgs e)
+        => _viewModel.AddTrack(TrackKind.Text);
+
+    /// <summary>
+    /// 「選択クリップを移動」のサブメニューを開くたびに、今のトラック一覧で作り直す。
+    /// 現在のトラックにはチェックを付け、種別が合わないトラックは無効にする
+    /// （移動の実処理はタイムラインの縦ドラッグと同じ MoveSelectedClipToTrack）。
+    /// </summary>
+    private void MoveClipToTrackMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        MoveClipToTrackMenu.Items.Clear();
+        var clip = _viewModel.SelectedClip;
+        if (clip is null)
+        {
+            MoveClipToTrackMenu.Items.Add(new MenuItem
+            {
+                Header = "（クリップが選択されていません）",
+                IsEnabled = false
+            });
+            return;
+        }
+        var currentTrack = _viewModel.Project.Tracks.FirstOrDefault(t => t.Clips.Contains(clip));
+        foreach (var track in _viewModel.Project.Tracks)
+        {
+            var target = track;
+            var item = new MenuItem
+            {
+                Header = track.Name,
+                IsCheckable = true,
+                IsChecked = track == currentTrack,
+                IsEnabled = track != currentTrack && ClipTrackCompatibility.CanPlace(clip, track)
+            };
+            item.Click += (_, _) => _viewModel.MoveSelectedClipToTrack(target);
+            MoveClipToTrackMenu.Items.Add(item);
+        }
+    }
+
+    /// <summary>
+    /// エフェクト追加サブメニュー（クリップ用・トラック用）を、定義表
+    /// （EffectDefinitions.AllDefinitions）から作る。自動保存の間隔メニューと同じ流儀。
+    /// クリックはインスペクタの「追加」ボタンと同じ AddEffect / AddTrackEffect を呼ぶ。
+    /// </summary>
+    private void BuildEffectMenus()
+    {
+        foreach (var definition in EffectDefinitions.AllDefinitions)
+        {
+            var clipItem = new MenuItem { Header = definition.DisplayName, Tag = definition.Kind };
+            clipItem.Click += (_, _) => _viewModel.AddEffect(definition.Kind);
+            AddEffectMenu.Items.Add(clipItem);
+
+            var trackItem = new MenuItem { Header = definition.DisplayName, Tag = definition.Kind };
+            trackItem.Click += (_, _) => _viewModel.AddTrackEffect(definition.Kind);
+            AddTrackEffectMenu.Items.Add(trackItem);
+        }
     }
 }

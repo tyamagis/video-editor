@@ -34,7 +34,7 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(SelectedClipBrightness));
             OnPropertyChanged(nameof(SelectedClipContrast));
             OnPropertyChanged(nameof(SelectedClipTransitionKind));
-            OnPropertyChanged(nameof(SelectedClipTransitionDurationSeconds));
+            OnPropertyChanged(nameof(SelectedClipTransitionDurationFrames));
             OnPropertyChanged(nameof(TransitionHint));
             OnPropertyChanged(nameof(SelectedClipBlendMode));
             OnPropertyChanged(nameof(IsAudioClipSelected));
@@ -48,8 +48,8 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(SelectedClipNormalizeAudioEnabled));
             OnPropertyChanged(nameof(SelectedClipNormalizeTargetDb));
             OnPropertyChanged(nameof(NormalizeHint));
-            OnPropertyChanged(nameof(SelectedClipAudioFadeInSeconds));
-            OnPropertyChanged(nameof(SelectedClipAudioFadeOutSeconds));
+            OnPropertyChanged(nameof(SelectedClipAudioFadeInFrames));
+            OnPropertyChanged(nameof(SelectedClipAudioFadeOutFrames));
             OnPropertyChanged(nameof(SelectedClipDuckingRole));
             OnPropertyChanged(nameof(SelectedClipDuckingAmountDb));
             OnPropertyChanged(nameof(SelectedClipDuckingAttackSeconds));
@@ -93,8 +93,20 @@ public sealed partial class MainViewModel
             OnPropertyChanged(nameof(ShowSpectrumSettings));
             OnPropertyChanged(nameof(ShowWaveformSettings));
             OnPropertyChanged(nameof(ShowLissajousSettings));
+            OnPropertyChanged(nameof(ShowSpectrogramSettings));
+            OnPropertyChanged(nameof(SelectedVisualizationSpectrogramSeconds));
+            OnPropertyChanged(nameof(ShowParticlesSettings));
+            OnPropertyChanged(nameof(SelectedVisualizationParticleSeed));
+            OnPropertyChanged(nameof(SelectedVisualizationParticleRate));
+            OnPropertyChanged(nameof(SelectedVisualizationParticleLifetimeSeconds));
+            OnPropertyChanged(nameof(SelectedVisualizationParticleSpeed));
+            OnPropertyChanged(nameof(SelectedVisualizationParticleGravity));
+            OnPropertyChanged(nameof(SelectedVisualizationParticleSize));
+            OnPropertyChanged(nameof(IsSolidColorClipSelected));
+            OnPropertyChanged(nameof(SelectedClipFillColorHex));
             RefreshKeyframeRows();
             RefreshEffectRows();
+            RefreshTrackEffectRows();
             RefreshAudioBindingRows();
             _ = RefreshNormalizeHintAsync();
         }
@@ -109,10 +121,9 @@ public sealed partial class MainViewModel
     /// <summary>選択中クリップが映像クリップか（無音カットで映像も一緒に切れる旨の表示に使う）。</summary>
     public bool IsVideoClipSelected => SelectedClip?.Kind == ClipKind.Video;
 
-    /// <summary>映像エフェクト欄を有効にするか（音声クリップと可視化クリップでは無効。可視化クリップの描画は専用の設定欄で調整する）。</summary>
+    /// <summary>映像エフェクト欄を有効にするか（音声クリップでは無効。可視化クリップにも映像エフェクトが適用される——描画はオフスクリーン経由で通常クリップと同じエフェクト経路を通る）。</summary>
     public bool HasVisualEffects => SelectedClip is not null
-        && SelectedClip.Kind != ClipKind.Audio
-        && SelectedClip.Kind != ClipKind.Visualization;
+        && SelectedClip.Kind != ClipKind.Audio;
 
     /// <summary>音連動バインド欄を有効にするか（音声クリップ自体には付けられない。可視化クリップには付けられる）。</summary>
     public bool CanHaveAudioBindings => SelectedClip is not null && SelectedClip.Kind != ClipKind.Audio;
@@ -128,4 +139,13 @@ public sealed partial class MainViewModel
 
     /// <summary>リサジュー用の設定欄を表示するか（可視化クリップで種類がリサジューのとき）。</summary>
     public bool ShowLissajousSettings => SelectedClip?.Visualization?.Kind == VisualizationKind.Lissajous;
+
+    /// <summary>スペクトログラム用の設定欄を表示するか（可視化クリップで種類がスペクトログラムのとき）。帯域・本数・対数/線形・ゲインはスペクトルと共通の設定を使う。</summary>
+    public bool ShowSpectrogramSettings => SelectedClip?.Visualization?.Kind == VisualizationKind.Spectrogram;
+
+    /// <summary>パーティクル用の設定欄を表示するか（可視化クリップで種類がパーティクルのとき）。色・ゲインは共通欄を使う。</summary>
+    public bool ShowParticlesSettings => SelectedClip?.Visualization?.Kind == VisualizationKind.Particles;
+
+    /// <summary>選択中クリップが単色背景クリップか（背景色欄の表示に使う）。</summary>
+    public bool IsSolidColorClipSelected => SelectedClip?.Kind == ClipKind.SolidColor;
 }

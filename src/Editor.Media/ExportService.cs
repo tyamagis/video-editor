@@ -31,10 +31,12 @@ public sealed class ExportService
     /// Core の AudioGainEnvelope のブレークポイント列から同じ volume フィルタを
     /// 組むため、プレビュー・タイムライン書き出し・単一クリップ書き出しで
     /// フェードの効き方が一致する。muted が true のときは音声を一切出力しない
-    /// （-an。クリップのミュート設定を通すためのもの）。ダッキングは適用しない：ダッキングは
-    /// プロジェクト内の別クリップ（トリガー）の鳴っている区間を必要とするが、
-    /// この経路はプロジェクトもトリガー解析（IAudioActivityProvider）も
-    /// 受け取らない単一素材の切り出しであり、対象外とする。
+    /// （-an。クリップのミュート設定を通すためのもの。ダッキングより優先する）。
+    /// ducking が非 null のときはダッキングも適用する。この経路はプロジェクトを
+    /// 受け取らないため、トリガーの解析とローカル時刻への写像は呼び出し側
+    /// （App の MainViewModel）が済ませ、トリガー区間は対象クリップのローカル
+    /// タイムライン秒で渡される。フェードとダッキングは同じ合成包絡
+    /// （フェード×ダッキング）として掛かるため、全体ミックスと効き方が一致する。
     /// </summary>
     public async Task ExportSingleClipAsync(
         string sourcePath,
@@ -48,7 +50,8 @@ public sealed class ExportService
         double speed = 1.0,
         double audioFadeInSeconds = 0,
         double audioFadeOutSeconds = 0,
-        bool muted = false)
+        bool muted = false,
+        SingleClipDucking? ducking = null)
     {
         if (!File.Exists(sourcePath))
             throw new FileNotFoundException("素材ファイルが見つかりません。", sourcePath);
@@ -56,7 +59,7 @@ public sealed class ExportService
 
         var clampedSpeed = Clip.ClampSpeed(speed);
         var outputDuration = durationSeconds / clampedSpeed;
-        var envelope = BuildFadeEnvelope(audioFadeInSeconds, audioFadeOutSeconds, outputDuration);
+        var envelope = BuildEnvelope(audioFadeInSeconds, audioFadeOutSeconds, ducking, outputDuration);
         var filters = BuildFilterArguments(reverse, clampedSpeed, envelope, muted);
         // ミュート時は音声ストリーム自体を出力しない（-an）。音声フィルタは
         // BuildFilterArguments 側でも付けない（-an と -af は併用できない）。
@@ -76,33 +79,58 @@ public sealed class ExportService
             throw new InvalidOperationException($"書き出しに失敗しました（ffmpeg 終了コード {exitCode}）。");
     }
 
-    /// <summary>
-    /// フェード設定（タイムライン秒）と出力の長さ（タイムライン秒）から、
-    /// フェード包絡のブレークポイント列を作る。タイムライン書き出しと全く同じ
-    /// Core の計算（AudioGainEnvelope.BuildBreakpoints）を使うため、同じフェード
-    /// 設定では同じ点列になる。フェードが両方とも 0（NaN は 0 として丸める）、
-    /// または長さが正の有限値でないときは null（包絡なし＝従来通り volume
-    /// フィルタを付けない）。フェードがクリップ長を超える・両フェードが重なる
-    /// 場合の丸めは Core 側（フェード長をクリップ長へ丸め、重なりは積）が担う。
-    /// </summary>
+    /// <summary>フェードだけの包絡（BuildEnvelope のフェード専用ラッパー）。</summary>
     internal static IReadOnlyList<GainBreakpoint>? BuildFadeEnvelope(
         double fadeInSeconds, double fadeOutSeconds, double timelineDurationSeconds)
+        => BuildEnvelope(fadeInSeconds, fadeOutSeconds, null, timelineDurationSeconds);
+
+    /// <summary>
+    /// フェード設定（タイムライン秒）・ダッキング指定と出力の長さ（タイムライン秒）
+    /// から、音声包絡（フェード×ダッキングの合成）のブレークポイント列を作る。
+    /// タイムライン書き出しと全く同じ Core の計算
+    /// （AudioGainEnvelope.BuildBreakpoints）を使うため、同じ設定では同じ点列に
+    /// なる。フェードが両方とも 0（NaN は 0 として丸める）で、実効的な
+    /// ダッキング（区間あり・下げる量 0dB 超）も無いとき、または長さが正の
+    /// 有限値でないときは null（包絡なし＝従来通り volume フィルタを付けない）。
+    /// フェードがクリップ長を超える・両フェードが重なる場合の丸めは Core 側
+    /// （フェード長をクリップ長へ丸め、重なりは積）が担う。ダッキングの
+    /// パラメータは合成クリップのセッタを通るため、対象クリップと同じクランプ
+    /// （量 0〜30dB・アタック 0〜2秒・リリース 0〜5秒）が効く。
+    /// この経路はプロジェクトを持たないメディア境界のため、Core のフレーム
+    /// モデルに合わせる合成クリップは 1000fps の細かいグリッドで作る
+    /// （ミリ秒精度の入力では従来の秒計算と一致する）。
+    /// </summary>
+    internal static IReadOnlyList<GainBreakpoint>? BuildEnvelope(
+        double fadeInSeconds, double fadeOutSeconds, SingleClipDucking? ducking,
+        double timelineDurationSeconds)
     {
         var fadeIn = AudioGainEnvelope.ClampFadeSeconds(fadeInSeconds);
         var fadeOut = AudioGainEnvelope.ClampFadeSeconds(fadeOutSeconds);
-        if (fadeIn <= 0 && fadeOut <= 0)
+        var hasDucking = ducking is { TriggerIntervalsLocalSeconds.Count: > 0 }
+            && AudioGainEnvelope.ClampDuckAmountDb(ducking.AmountDb) > 0;
+        if (fadeIn <= 0 && fadeOut <= 0 && !hasDucking)
             return null;
         if (!double.IsFinite(timelineDurationSeconds) || timelineDurationSeconds <= 0)
             return null;
 
+        const int gridFps = 1000;
         var clip = new Clip
         {
-            StartSeconds = 0,
-            DurationSeconds = timelineDurationSeconds,
-            AudioFadeInSeconds = fadeIn,
-            AudioFadeOutSeconds = fadeOut,
+            StartFrame = 0,
+            DurationFrames = FrameTime.ToFrame(timelineDurationSeconds, gridFps),
+            AudioFadeInFrames = FrameTime.ToFrame(fadeIn, gridFps),
+            AudioFadeOutFrames = FrameTime.ToFrame(fadeOut, gridFps),
         };
-        return AudioGainEnvelope.BuildBreakpoints(clip, Array.Empty<AudioSegment>());
+        IReadOnlyList<AudioSegment> intervals = Array.Empty<AudioSegment>();
+        if (hasDucking)
+        {
+            clip.DuckingRole = DuckingRole.Target;
+            clip.DuckingAmountDb = ducking!.AmountDb;
+            clip.DuckingAttackSeconds = ducking.AttackSeconds;
+            clip.DuckingReleaseSeconds = ducking.ReleaseSeconds;
+            intervals = ducking.TriggerIntervalsLocalSeconds;
+        }
+        return AudioGainEnvelope.BuildBreakpoints(clip, intervals, gridFps);
     }
 
     /// <summary>

@@ -360,7 +360,7 @@ public sealed class LutTests
     {
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Video, "ビデオ 1");
-        var clip = new Clip { Kind = ClipKind.Video, DurationSeconds = 5 };
+        var clip = new Clip { Kind = ClipKind.Video, DurationFrames = 150 };
         clip.Effects.Add(new ClipEffect { Kind = EffectKind.Lut, Amount = 0.8, LutPath = "D:\\assets\\teal.cube" });
         track.Clips.Add(clip);
 
@@ -376,7 +376,7 @@ public sealed class LutTests
     {
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Video, "ビデオ 1");
-        var clip = new Clip { Kind = ClipKind.Video, DurationSeconds = 5 };
+        var clip = new Clip { Kind = ClipKind.Video, DurationFrames = 150 };
         clip.Effects.Add(new ClipEffect { Kind = EffectKind.Lut, Amount = 1, LutPath = "x.cube" });
         track.Clips.Add(clip);
         var json = ProjectStore.Serialize(project);
@@ -400,7 +400,7 @@ public sealed class LutTests
     {
         var project = new EditorProject();
         var track = project.AddTrack(TrackKind.Video, "ビデオ 1");
-        var clip = new Clip { Kind = ClipKind.Video, DurationSeconds = 5 };
+        var clip = new Clip { Kind = ClipKind.Video, DurationFrames = 150 };
         clip.Effects.Add(new ClipEffect { Kind = EffectKind.Lut, Amount = 1, LutPath = lutPath });
         track.Clips.Add(clip);
         return project;
@@ -559,15 +559,15 @@ public sealed class LutTests
         var clip = new Clip
         {
             Kind = ClipKind.Video,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             SourcePath = "pattern-flat"
         };
         clip.Effects.Add(effect);
         configure?.Invoke(clip);
         project.Tracks.Add(new Track { Clips = { clip } });
         var renderer = new TimelineFrameRenderer(new PatternFrameSource());
-        return await renderer.RenderFrameAsync(project, 0.5, Width, Height);
+        return await renderer.RenderFrameAsync(project, 15, Width, Height);
     }
 
     [Fact]
@@ -620,13 +620,13 @@ public sealed class LutTests
         using var temp = new TempDirectory();
         var path = WriteCube(temp, "inv.cube", InvertCubeText(17));
         var project = new EditorProject { Width = Width, Height = Height, FrameRate = 30 };
-        var video = new Clip { Kind = ClipKind.Video, StartSeconds = 0, DurationSeconds = 10, SourcePath = "pattern-flat" };
+        var video = new Clip { Kind = ClipKind.Video, StartFrame = 0, DurationFrames = 300, SourcePath = "pattern-flat" };
         project.Tracks.Add(new Track { Clips = { video } });
         var text = new Clip
         {
             Kind = ClipKind.Text,
-            StartSeconds = 0,
-            DurationSeconds = 10,
+            StartFrame = 0,
+            DurationFrames = 300,
             Text = "A",
             FontFamily = string.Empty,
             FontSize = 48,
@@ -635,7 +635,7 @@ public sealed class LutTests
         text.Effects.Add(new ClipEffect { Kind = EffectKind.Lut, Amount = 1, LutPath = path });
         project.Tracks.Add(new Track { Clips = { text } });
         var renderer = new TimelineFrameRenderer(new PatternFrameSource());
-        using var lutted = await renderer.RenderFrameAsync(project, 0.5, Width, Height);
+        using var lutted = await renderer.RenderFrameAsync(project, 15, Width, Height);
         // 白文字は反転で黒くなるため、文字の画素は下の色（100,150,200）より暗くなる。
         var found = false;
         for (var y = 0; y < Height && !found; y++)

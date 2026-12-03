@@ -1,4 +1,5 @@
 // MainViewModel の分割ファイル（partial）。再生ヘッド・再生状態と、プレビュー音声再生の制御。
+// 再生ヘッド位置はプロジェクトフレーム（long）が正。秒は音声・メディア境界でのみ使う。
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -16,17 +17,24 @@ namespace Editor.App;
 
 public sealed partial class MainViewModel
 {
-    public double PlayheadSeconds
+    /// <summary>再生ヘッド位置（プロジェクトフレーム）。</summary>
+    public long PlayheadFrame
     {
-        get => _playheadSeconds;
+        get => _playheadFrame;
         set
         {
-            _playheadSeconds = Math.Clamp(value, 0, Math.Max(0, Project.DurationSeconds));
+            _playheadFrame = Math.Clamp(value, 0, Math.Max(0, Project.DurationFrames));
             OnPropertyChanged();
+            OnPropertyChanged(nameof(PlayheadPositionText));
             OnPropertyChanged(nameof(CanAddKeyframeAtPlayhead));
             PreviewInvalidated?.Invoke(this, EventArgs.Empty);
         }
     }
+
+    /// <summary>再生位置の表示（フレーム主軸＋時間の併記）。例：「フレーム 123 / 4.10s」。</summary>
+    public string PlayheadPositionText
+        => FormattableString.Invariant(
+            $"フレーム {PlayheadFrame} / {FrameTime.ToSeconds(PlayheadFrame, Project.FrameRate):F2}s");
 
     public bool IsPlaying
     {
@@ -53,27 +61,54 @@ public sealed partial class MainViewModel
 
     public string PlayPauseLabel => IsPlaying ? "停止" : "再生";
 
+    /// <summary>再生ヘッドをプロジェクト先頭（フレーム0）へ移動する。再生中なら止めてから動かす。</summary>
+    public void GoToStart()
+    {
+        IsPlaying = false;
+        PlayheadFrame = 0;
+    }
+
+    /// <summary>再生ヘッドをプロジェクト末尾へ移動する。再生中なら止めてから動かす。</summary>
+    public void GoToEnd()
+    {
+        IsPlaying = false;
+        PlayheadFrame = Project.DurationFrames;
+    }
+
+    /// <summary>
+    /// 再生ヘッドをフレーム単位で前後に動かす（コマ送り／コマ戻し）。
+    /// 位置そのものがフレームなので、移動はフレーム ±N そのものになる。
+    /// 再生中なら止めてから動かし、音は鳴らさない（プレビューのフレーム表示だけが更新される）。
+    /// </summary>
+    public void StepFrame(int frames)
+    {
+        IsPlaying = false;
+        PlayheadFrame = FrameStepping.StepByFrames(
+            PlayheadFrame, frames, Project.DurationFrames);
+    }
+
     private void AdvancePlayhead()
     {
-        var next = PlayheadSeconds + 1.0 / Project.FrameRate;
-        if (next >= Project.DurationSeconds && Project.DurationSeconds > 0)
+        var next = PlayheadFrame + 1;
+        if (next >= Project.DurationFrames && Project.DurationFrames > 0)
         {
-            PlayheadSeconds = Project.DurationSeconds;
+            PlayheadFrame = Project.DurationFrames;
             IsPlaying = false;
             return;
         }
-        PlayheadSeconds = next;
+        PlayheadFrame = next;
     }
 
     /// <summary>再生ヘッド位置でアクティブな音声つきクリップの音を全て鳴らす。無ければ止める。逆再生クリップは逆向きに鳴らす。速度変更クリップはリサンプリングで速度を変えて鳴らす（ピッチも変わる。書き出しは atempo でピッチ保持のため、プレビューと書き出しでピッチだけが違う）。ノーマライズが有効なクリップはピークから計算したゲインを掛ける（書き出しと同じ計算・同じ提供口）。ピーク解析が終わるまで再生開始が少し遅れることがある（2回目以降はキャッシュ済み）。解析に失敗したクリップは元の音量で鳴らす。</summary>
     public async void StartAudioAtPlayhead()
     {
         var generation = ++_audioPlayGeneration;
+        var fps = Project.FrameRate;
         // ミュートされたクリップ（クリップ単位・トラック単位のどちらか）は鳴らさない。
         var actives = Project.Tracks
             .SelectMany(t => t.Clips.Select(c => (Track: t, Clip: c)))
             .Where(x => !x.Clip.IsMuted && !x.Track.IsMuted
-                        && x.Clip.IsActiveAt(PlayheadSeconds) && !string.IsNullOrEmpty(x.Clip.SourcePath))
+                        && x.Clip.IsActiveAt(PlayheadFrame) && !string.IsNullOrEmpty(x.Clip.SourcePath))
             .Select(x => (Clip: x.Clip, Media: MediaItems.FirstOrDefault(m => m.SourcePath == x.Clip.SourcePath)))
             .Where(x => x.Media is not null && x.Media.Info.HasAudio)
             .ToList();
@@ -92,7 +127,7 @@ public sealed partial class MainViewModel
             try
             {
                 var peak = await _peakProvider.GetPeakAsync(
-                    x.Clip.SourcePath, x.Clip.InPointSeconds, x.Clip.SourceDurationSeconds)
+                    x.Clip.SourcePath, x.Clip.GetInPointSeconds(fps), x.Clip.GetSourceDurationSeconds(fps))
                     .ConfigureAwait(false);
                 return peak.Available
                     ? AudioNormalizer.ComputeGain(peak.PeakLinear, x.Clip.NormalizeTargetDb)
@@ -110,13 +145,13 @@ public sealed partial class MainViewModel
         var envelopes = await Task.WhenAll(actives.Select(async x =>
         {
             var needsDucking = x.Clip.DuckingRole == DuckingRole.Target;
-            if (!needsDucking && x.Clip.AudioFadeInSeconds <= 0 && x.Clip.AudioFadeOutSeconds <= 0)
+            if (!needsDucking && x.Clip.AudioFadeInFrames <= 0 && x.Clip.AudioFadeOutFrames <= 0)
                 return null;
             var triggerIntervals = needsDucking
                 ? await CollectPreviewTriggerIntervalsAsync(x.Clip).ConfigureAwait(false)
                 : (IReadOnlyList<AudioSegment>)Array.Empty<AudioSegment>();
-            return AudioGainEnvelope.HasEnvelope(x.Clip, triggerIntervals)
-                ? AudioGainEnvelope.BuildBreakpoints(x.Clip, triggerIntervals)
+            return AudioGainEnvelope.HasEnvelope(x.Clip, triggerIntervals, fps)
+                ? AudioGainEnvelope.BuildBreakpoints(x.Clip, triggerIntervals, fps)
                 : null;
         })).ConfigureAwait(true);
 
@@ -126,14 +161,14 @@ public sealed partial class MainViewModel
 
         var sources = actives.Select((x, i) => new AudioPreviewSource(
             x.Media!.SourcePath,
-            x.Clip.GetSourceTimeSeconds(PlayheadSeconds),
+            x.Clip.GetSourceTimeSeconds(PlayheadFrame, fps),
             x.Clip.IsReversed,
-            x.Clip.InPointSeconds,
-            x.Clip.InPointSeconds + x.Clip.SourceDurationSeconds,
+            x.Clip.GetInPointSeconds(fps),
+            x.Clip.GetInPointSeconds(fps) + x.Clip.GetSourceDurationSeconds(fps),
             gains[i],
             x.Clip.Speed,
             envelopes[i],
-            PlayheadSeconds - x.Clip.StartSeconds)).ToList();
+            FrameTime.ToSeconds(PlayheadFrame - x.Clip.StartFrame, fps))).ToList();
 
         try
         {
@@ -152,6 +187,7 @@ public sealed partial class MainViewModel
     /// </summary>
     private async Task<List<AudioSegment>> CollectPreviewTriggerIntervalsAsync(Clip target)
     {
+        var fps = Project.FrameRate;
         var segmentsByTrigger = new Dictionary<string, IReadOnlyList<AudioSegment>>();
         foreach (var trigger in Project.Tracks.SelectMany(t => t.Clips)
                      .Where(c => c.DuckingRole == DuckingRole.Trigger && c.Id != target.Id
@@ -160,8 +196,8 @@ public sealed partial class MainViewModel
             try
             {
                 segmentsByTrigger[trigger.Id] = await _activityProvider
-                    .GetActiveSegmentsAsync(trigger.SourcePath, trigger.InPointSeconds,
-                        trigger.SourceDurationSeconds, target.DuckingThresholdDb)
+                    .GetActiveSegmentsAsync(trigger.SourcePath, trigger.GetInPointSeconds(fps),
+                        trigger.GetSourceDurationSeconds(fps), target.DuckingThresholdDb)
                     .ConfigureAwait(false);
             }
             catch
@@ -171,7 +207,8 @@ public sealed partial class MainViewModel
         }
         return AudioGainEnvelope.CollectTriggerIntervals(
             Project, target,
-            trigger => segmentsByTrigger.TryGetValue(trigger.Id, out var s) ? s : Array.Empty<AudioSegment>());
+            trigger => segmentsByTrigger.TryGetValue(trigger.Id, out var s) ? s : Array.Empty<AudioSegment>(),
+            fps);
     }
 
     /// <summary>再生中なら音声を再生ヘッド位置から鳴らし直す（シーク後に呼ぶ）。</summary>

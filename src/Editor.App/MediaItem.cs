@@ -20,5 +20,15 @@ public sealed class MediaItem
     public required string SourcePath { get; init; }
     public required MediaInfo Info { get; init; }
     public string Name => Path.GetFileName(SourcePath);
-    public string Display => $"{Name}  ({Info.Duration:mm\\:ss}, {Info.Width}x{Info.Height})";
+
+    /// <summary>
+    /// 実ファイルが見つからないか（段階C・C3）。プロジェクトを開き直したときに
+    /// プールは保存済み情報から再構築されるため、ファイルが移動・削除されていても
+    /// 項目は消さず、この印と表示文言で「見つからない」ことが分かるようにする。
+    /// </summary>
+    public bool IsMissing => !File.Exists(SourcePath);
+
+    public string Display => IsMissing
+        ? $"{Name}  （見つかりません：{SourcePath}）"
+        : $"{Name}  ({Info.Duration:mm\\:ss}, {Info.Width}x{Info.Height})";
 }

@@ -53,6 +53,8 @@ public sealed class EffectRow : INotifyPropertyChanged
             OnPropertyChanged(nameof(ShowLutFile));
             _owner.RefreshKeyframeRows();
             _owner.RefreshAudioBindingRows(); // 種類が変わるとバインドの対象に選べるエフェクト量も変わる。
+            _owner.RefreshTrackKeyframeRows(); // トラックエフェクトの行でもあり得るため、トラック側の選択肢も追随させる。
+            _owner.RefreshTrackAudioBindingRows();
             _owner.NotifyTimelineChanged();
         }
     }

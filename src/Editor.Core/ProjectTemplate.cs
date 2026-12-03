@@ -107,12 +107,19 @@ public static class TemplateStore
         var existing = FindByName(directory, trimmed);
         var path = existing ?? Path.Combine(directory, SanitizeFileName(trimmed) + Extension);
 
+        // 素材プールはテンプレートに含めない（段階C・C3）。プールは「そのプロジェクトで
+        // 読み込んだ素材の一覧」であってプロジェクト構成のひな形ではないため。
+        // テンプレートに残すと、作った先のプロジェクトに無関係な素材が復活してしまう。
+        // JSON 往復で深いコピーを作り、コピー側のプールだけ空にする（呼び出し元は変えない）。
+        var templateProject = ProjectStore.Deserialize(ProjectStore.Serialize(project));
+        templateProject.MediaPool.Clear();
+
         var file = new ProjectTemplateFile
         {
             Version = ProjectTemplateFile.CurrentVersion,
             Name = trimmed,
             CreatedAtUtc = DateTime.UtcNow,
-            Project = project.WithVersion(EditorProject.CurrentVersion)
+            Project = templateProject.WithVersion(EditorProject.CurrentVersion)
         };
         var json = JsonSerializer.Serialize(file, JsonDefaults.Indented);
         AtomicFile.WriteAllText(path, json);
@@ -218,7 +225,11 @@ public static class TemplateStore
 
         try
         {
-            return ProjectStore.LoadFromJson(projectJson);
+            var project = ProjectStore.LoadFromJson(projectJson);
+            // テンプレートには素材プールを含めない（Save で除いている）。プール項目を
+            // 含むテンプレートファイルが来ても、復元したプロジェクトには持ち込まない。
+            project.MediaPool.Clear();
+            return project;
         }
         catch (Exception ex)
         {

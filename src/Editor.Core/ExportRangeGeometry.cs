@@ -1,4 +1,4 @@
-// 書き出し範囲の表示ジオメトリ（時刻→ピクセルの変換、範囲の薄塗り矩形、
+// 書き出し範囲の表示ジオメトリ（フレーム→ピクセルの変換、範囲の薄塗り矩形、
 // ルーラー上の三角ハンドルとその当たり判定）。
 // 描画は Editor.App の TimelineControl が担うが、座標計算はここに寄せて
 // テストで担保する。特に薄塗り矩形は SKCanvas.DrawRect(x, y, w, h) の
@@ -16,23 +16,23 @@ public static class ExportRangeGeometry
     /// <summary>三角ハンドルの高さ（px）。マーカー旗と同じ。</summary>
     public const float HandleHeight = 11f;
 
-    /// <summary>範囲の開始・終了のピクセル位置。</summary>
-    public static float StartX(double startSeconds, double pixelsPerSecond)
-        => (float)(startSeconds * pixelsPerSecond);
+    /// <summary>範囲の開始のピクセル位置。</summary>
+    public static float StartX(long startFrame, double pixelsPerFrame)
+        => (float)(startFrame * pixelsPerFrame);
 
     /// <summary>範囲の終了のピクセル位置。</summary>
-    public static float EndX(double endSeconds, double pixelsPerSecond)
-        => (float)(endSeconds * pixelsPerSecond);
+    public static float EndX(long endFrame, double pixelsPerFrame)
+        => (float)(endFrame * pixelsPerFrame);
 
     /// <summary>
     /// 範囲内の薄塗り矩形（左端 X と幅）。幅は「終了 − 開始」であって
     /// 終了位置そのものではない。負にはならないよう丸める。
     /// </summary>
     public static (float X, float Width) FillRect(
-        double startSeconds, double endSeconds, double pixelsPerSecond)
+        long startFrame, long endFrame, double pixelsPerFrame)
     {
-        var x0 = StartX(startSeconds, pixelsPerSecond);
-        var x1 = EndX(endSeconds, pixelsPerSecond);
+        var x0 = StartX(startFrame, pixelsPerFrame);
+        var x1 = EndX(endFrame, pixelsPerFrame);
         return (x0, Math.Max(0f, x1 - x0));
     }
 
@@ -64,13 +64,13 @@ public static class ExportRangeGeometry
     /// </summary>
     public static RangeHandle HitTestHandle(
         double posX, double posY,
-        double startSeconds, double endSeconds,
-        double pixelsPerSecond, double headerHeight)
+        long startFrame, long endFrame,
+        double pixelsPerFrame, double headerHeight)
     {
         if (posY < 0 || posY >= headerHeight)
             return RangeHandle.None;
-        var dIn = Math.Abs(posX - startSeconds * pixelsPerSecond);
-        var dOut = Math.Abs(posX - endSeconds * pixelsPerSecond);
+        var dIn = Math.Abs(posX - startFrame * pixelsPerFrame);
+        var dOut = Math.Abs(posX - endFrame * pixelsPerFrame);
         var inHit = dIn <= HandleHalfWidth;
         var outHit = dOut <= HandleHalfWidth;
         if (inHit && outHit)

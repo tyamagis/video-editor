@@ -31,19 +31,19 @@ public sealed class KeyframeRow : INotifyPropertyChanged
 
     public Keyframe Keyframe { get; }
 
-    /// <summary>クリップ先頭からの相対秒。0〜クリップの長さに丸める。</summary>
-    public double TimeSeconds
+    /// <summary>クリップ先頭からの相対フレーム。0〜クリップの長さ（フレーム）に丸める。</summary>
+    public long TimeFrames
     {
-        get => Keyframe.TimeSeconds;
+        get => Keyframe.TimeFrames;
         set
         {
-            var clamped = Math.Clamp(value, 0, Math.Max(0, _clip.DurationSeconds));
-            if (Math.Abs(Keyframe.TimeSeconds - clamped) < 1e-9)
+            var clamped = Math.Clamp(value, 0, Math.Max(0, _clip.DurationFrames));
+            if (Keyframe.TimeFrames == clamped)
                 return;
-            Keyframe.TimeSeconds = clamped;
+            Keyframe.TimeFrames = clamped;
             OnPropertyChanged();
-            // 時刻の書き換えで順序が崩れることがあるため、トラックを並べ替え直す
-            // （KeyframeTrack は時刻順を不変条件とし、Evaluate はそれを前提とする）。
+            // 位置の書き換えで順序が崩れることがあるため、トラックを並べ替え直す
+            // （KeyframeTrack はフレーム順を不変条件とし、Evaluate はそれを前提とする）。
             _clip.KeyframeTracks
                 .FirstOrDefault(t => t.ParameterName == _parameter)
                 ?.SortKeyframes();

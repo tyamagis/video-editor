@@ -20,19 +20,19 @@ public sealed class MarkerRow : INotifyPropertyChanged
 
     public Marker Marker { get; }
 
-    /// <summary>タイムライン上の時刻（秒）。0 未満は 0 に丸める。</summary>
-    public double TimeSeconds
+    /// <summary>タイムライン上のフレーム位置。0 未満は 0 に丸める。</summary>
+    public long Frame
     {
-        get => Marker.TimeSeconds;
+        get => Marker.Frame;
         set
         {
             var clamped = Math.Max(0, value);
-            if (Math.Abs(Marker.TimeSeconds - clamped) < 1e-9)
+            if (Marker.Frame == clamped)
                 return;
-            Marker.TimeSeconds = clamped;
+            Marker.Frame = clamped;
             OnPropertyChanged();
-            // 時刻の書き換えで順序が崩れることがあるため、並べ替え直す
-            // （EditorProject.Markers は時刻順を不変条件とする）。
+            // 位置の書き換えで順序が崩れることがあるため、並べ替え直す
+            // （EditorProject.Markers はフレーム順を不変条件とする）。
             _owner.Project.SortMarkers();
             _owner.NotifyTimelineChanged();
         }

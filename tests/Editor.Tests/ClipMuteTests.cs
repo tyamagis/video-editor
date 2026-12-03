@@ -34,8 +34,8 @@ public sealed class ClipMuteTests
         {
             Kind = ClipKind.Video,
             SourcePath = "video.mp4",
-            StartSeconds = 0,
-            DurationSeconds = 2.0,
+            StartFrame = 0,
+            DurationFrames = 60,
             IsMuted = clipMuted,
         };
         track.Clips.Add(clip);
@@ -48,7 +48,7 @@ public sealed class ClipMuteTests
         var project = ProjectWith(clipMuted: false, trackMuted: false, out _);
         var planner = new AudioExportPlanner(new AudioProbe());
 
-        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 2.0, CancellationToken.None);
+        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 60, CancellationToken.None);
 
         Assert.Single(inputs);
         Assert.Equal("a1", mapLabel);
@@ -60,7 +60,7 @@ public sealed class ClipMuteTests
         var project = ProjectWith(clipMuted: true, trackMuted: false, out _);
         var planner = new AudioExportPlanner(new AudioProbe());
 
-        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 2.0, CancellationToken.None);
+        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 60, CancellationToken.None);
 
         Assert.Empty(inputs);
         Assert.Null(mapLabel);
@@ -72,7 +72,7 @@ public sealed class ClipMuteTests
         var project = ProjectWith(clipMuted: false, trackMuted: true, out _);
         var planner = new AudioExportPlanner(new AudioProbe());
 
-        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 2.0, CancellationToken.None);
+        var (inputs, mapLabel) = await planner.BuildAudioPlanAsync(project, 0, 60, CancellationToken.None);
 
         Assert.Empty(inputs);
         Assert.Null(mapLabel);
@@ -87,12 +87,12 @@ public sealed class ClipMuteTests
         {
             Kind = ClipKind.Audio,
             SourcePath = "audio.wav",
-            StartSeconds = 0,
-            DurationSeconds = 2.0,
+            StartFrame = 0,
+            DurationFrames = 60,
         });
         var planner = new AudioExportPlanner(new AudioProbe());
 
-        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 2.0, CancellationToken.None);
+        var (inputs, _) = await planner.BuildAudioPlanAsync(project, 0, 60, CancellationToken.None);
 
         Assert.Single(inputs);
         Assert.Equal("audio.wav", inputs[0].Path);

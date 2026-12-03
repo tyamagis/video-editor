@@ -20,6 +20,56 @@ internal sealed class ClipCompositor
         _echoHistory = echoHistory;
     }
 
+    /// <summary>トラック合成用の合成クリップ（トラックごとに使い回す。エコー履歴のキーと万華鏡の透明背景判定だけに使う）。</summary>
+    private readonly Dictionary<string, Clip> _trackSyntheticClips = new();
+
+    /// <summary>
+    /// トラック単位エフェクト（段階D・D2）：トラック内のクリップを合成済みの
+    /// フルフレーム画像（透明オフスクリーンの結果）へトラックエフェクトを適用して
+    /// 本体キャンバスへ描く。適用順序はクリップエフェクト（各クリップの描画時に
+    /// 適用済み）→ トラックエフェクト（ここ）で固定。
+    /// 状態は「変換なし・不透明・通常ブレンド・色調補正なし」の固定値で、
+    /// オフスクリーンが最終フレームサイズのため fit 倍率は 1 になる
+    /// （テキスト／可視化のオフスクリーン経路と同じ流儀）。
+    /// 合成用クリップの Kind は Text にする：意味は「透明背景の合成結果」であり、
+    /// DrawBitmapWithTransform 内で Kind を参照するのは万華鏡の背景を透明にする
+    /// 判定だけ（映像クリップの黒背景は合成結果には不適切なため）。
+    /// エコー履歴のキーはトラック Id 由来の安定した Id で、フレームをまたいで
+    /// 同じトラックの残像として扱われる。
+    /// </summary>
+    internal void DrawTrackComposite(
+        SKCanvas canvas, SKBitmap composite, Track track,
+        IReadOnlyList<ClipEffect> effects, double timelineFrame, double timeSeconds, int width, int height)
+    {
+        if (!_trackSyntheticClips.TryGetValue(track.Id, out var synthetic))
+        {
+            synthetic = new Clip
+            {
+                Id = "trackfx:" + track.Id,
+                Kind = ClipKind.Text,
+                Name = track.Name
+            };
+            _trackSyntheticClips[track.Id] = synthetic;
+        }
+        var state = new EvaluatedClipState
+        {
+            Clip = synthetic,
+            Frame = timelineFrame,
+            TimeSeconds = timeSeconds,
+            Opacity = 1.0,
+            Scale = 1.0,
+            RotationDegrees = 0,
+            PositionX = 0,
+            PositionY = 0,
+            Brightness = 0,
+            Contrast = 1.0,
+            BlendMode = BlendMode.Normal,
+            Effects = effects,
+            Track = track
+        };
+        DrawBitmapWithTransform(canvas, composite, state, width, height);
+    }
+
     /// <summary>RGBシフトで分けるチャンネル。ColorCorrectionFilter の仮引数の型。ClipCompositor 内でのみ使う。</summary>
     private enum Channel
     {

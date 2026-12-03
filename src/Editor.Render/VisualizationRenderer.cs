@@ -18,33 +18,42 @@ public static class VisualizationRenderer
 {
     /// <summary>
     /// 可視化クリップを描く（設計プラン 4章）。音源クリップの事前解析（FFT フレーム列・
-    /// 間引きステレオ波形）からその時刻のデータを読み、SkiaSharp で描く。
+    /// 間引きステレオ波形）からその位置のデータを読み、SkiaSharp で描く。
     /// プレビューと書き出しで同じ描画コードを使うため、両方に反映される。
     /// 描画はフレーム全体を基準とし、位置・拡大率・回転のキーフレームは他のクリップと
     /// 同じ変換（中心＋位置、回転、拡大率）で適用する。ブレンドモードも同じく適用する。
-    /// 音源がその時刻に流れていない・解析前は描かない。
+    /// 音源がその位置に流れていない・解析前は描かない。
     /// </summary>
     public static void DrawClip(
         SKCanvas canvas, Clip clip, EvaluatedClipState state, EditorProject project,
-        double timeSeconds, int width, int height, IAudioVisualizationProvider? provider)
+        double timelineFrame, int width, int height, IAudioVisualizationProvider? provider)
     {
         var settings = state.Visualization;
-        if (settings is null || provider is null)
+        if (settings is null)
             return;
 
-        // 音源クリップを探し、タイムライン時刻を素材内時刻へ変換する
+        // パーティクル（段階D・D1）は音源が無くても描ける（音は大きさの駆動だけに使う）。
+        // 他の種類は従来どおり解析済みの音源が必須。
+        if (settings.Kind == VisualizationKind.Particles)
+        {
+            DrawParticles(canvas, clip, state, settings, project, timelineFrame, width, height, provider);
+            return;
+        }
+        if (provider is null)
+            return;
+
+        // 音源クリップを探し、フレーム位置を素材内時刻へ変換する
         // （バインドの EvaluateBoundParameter と同じ変換）。
         var source = project.Tracks
             .SelectMany(t => t.Clips)
             .FirstOrDefault(c => c.Id == settings.SourceClipId);
         if (source is null || string.IsNullOrEmpty(source.SourcePath))
             return;
-        // タイムライン時刻を素材内時刻へ変換する
+        // フレーム位置を素材内時刻へ変換する
         // （逆再生の音源なら、逆向きに進む位置の波形・スペクトルになる）。
-        if (timeSeconds < source.StartSeconds - 1e-6
-            || timeSeconds > source.EndSeconds + 1e-6)
-            return; // 音源がその時刻に流れていない。
-        var sourceTime = source.GetSourceTimeSeconds(timeSeconds);
+        if (timelineFrame < source.StartFrame || timelineFrame > source.EndFrame)
+            return; // 音源がその位置に流れていない。
+        var sourceTime = source.GetSourceTimeSeconds(timelineFrame, project.FrameRate);
         if (!provider.IsAnalyzed(source.Id))
             return; // 解析前は描かない（解析は ViewModel が裏で走らせる）。
 
@@ -66,8 +75,74 @@ public static class VisualizationRenderer
             case VisualizationKind.Lissajous:
                 DrawLissajous(canvas, settings, provider, source.Id, sourceTime, color, state.BlendMode, width, height);
                 break;
+            case VisualizationKind.Spectrogram:
+                DrawSpectrogram(canvas, settings, provider, source, sourceTime, color, state.BlendMode, width, height, project.FrameRate);
+                break;
         }
 
+        canvas.Restore();
+    }
+
+    /// <summary>
+    /// パーティクル（段階D・D1）：ParticleModel の決定的な解析モデルで描く。
+    /// 状態は「クリップ開始からの経過秒」だけの関数なので、同じフレームは
+    /// 何度・どの順序で描いても同一ピクセルになる（履歴・乱数の持ち越しは無い）。
+    /// 音連動：音源が解析済みでその位置に流れているときだけ、帯域エネルギーの
+    /// 平均で粒子の大きさを駆動する（発生・軌道は音に依らないため、音源が
+    /// 無い・未解析でも energy=0 で同じ式のまま描ける）。
+    /// 座標変換（位置・回転・拡大率・ブレンド）は他の可視化と同じ。
+    /// </summary>
+    private static void DrawParticles(
+        SKCanvas canvas, Clip clip, EvaluatedClipState state, VisualizationSettings settings,
+        EditorProject project, double timelineFrame, int width, int height,
+        IAudioVisualizationProvider? provider)
+    {
+        var fps = FrameTime.EffectiveFrameRate(project.FrameRate);
+        var localSeconds = (timelineFrame - clip.StartFrame) / (double)fps;
+        if (localSeconds < 0)
+            return; // クリップ開始前（トランジション区間含む）はまだ何も発生していない。
+
+        var energy = 0.0;
+        if (provider is not null && !string.IsNullOrEmpty(settings.SourceClipId))
+        {
+            var source = project.Tracks
+                .SelectMany(t => t.Clips)
+                .FirstOrDefault(c => c.Id == settings.SourceClipId);
+            if (source is not null && !string.IsNullOrEmpty(source.SourcePath)
+                && timelineFrame >= source.StartFrame && timelineFrame <= source.EndFrame
+                && provider.IsAnalyzed(source.Id))
+            {
+                var sourceTime = source.GetSourceTimeSeconds(timelineFrame, project.FrameRate);
+                var bands = provider.GetSpectrumBands(
+                    source.Id, sourceTime, 16, settings.LowHz, settings.HighHz, settings.Logarithmic);
+                if (bands.Length > 0)
+                    energy = Math.Clamp(bands.Average(), 0, 1);
+            }
+        }
+
+        var particles = ParticleModel.Compute(settings, localSeconds, width, height, energy);
+        if (particles.Count == 0)
+            return;
+
+        var color = RenderHelpers.ParseColor(settings.ColorHex, state.Opacity);
+        canvas.Save();
+        canvas.Translate((float)(width / 2.0 + state.PositionX), (float)(height / 2.0 + state.PositionY));
+        canvas.RotateDegrees((float)state.RotationDegrees);
+        canvas.Scale((float)state.Scale, (float)state.Scale);
+        using var paint = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
+            BlendMode = RenderHelpers.MapBlendMode(state.BlendMode)
+        };
+        foreach (var particle in particles)
+        {
+            if (particle.Radius <= 0 || particle.Alpha <= 0)
+                continue;
+            paint.Color = color.WithAlpha(
+                (byte)Math.Clamp(Math.Round(color.Alpha * particle.Alpha), 0, 255));
+            canvas.DrawCircle((float)particle.X, (float)particle.Y, (float)particle.Radius, paint);
+        }
         canvas.Restore();
     }
 
@@ -211,6 +286,102 @@ public static class VisualizationRenderer
             BlendMode = RenderHelpers.MapBlendMode(blendMode)
         };
         canvas.DrawPath(path, paint);
+    }
+
+    /// <summary>
+    /// スペクトログラムの時間サンプリングの刻み（列／秒）。解析側のフレームレート上限
+    /// （AudioBandEnergyProvider の MaxAnalysisFrameRate = 30）に合わせる。これ以上細かく
+    /// 刻んでも同じ解析フレームの繰り返しになるだけで、描画は決定的なまま重くなる。
+    /// </summary>
+    internal const int SpectrogramColumnsPerSecond = 30;
+
+    /// <summary>
+    /// スペクトログラム：横軸＝時間、縦軸＝周波数、明るさ（アルファ）＝エネルギーで描く。
+    /// 時間方向のサンプリング方式（決定性のため固定）：表示フレーム時点の素材内時刻を
+    /// 右端とし、過去 SpectrogramSeconds 分を SpectrogramColumnsPerSecond 列／秒で
+    /// 等間隔に刻み、各列の中心時刻のスペクトル（GetSpectrumBands）を1列にする。
+    /// 同じフレームは常に同じ列構成になるため、プレビューと書き出しは一致する。
+    /// 縦軸はスペクトルと同じ帯域分け（LowHz〜HighHz を BandCount 本、対数/線形は
+    /// Logarithmic）で、一番下の行が最低帯域。音源の使用範囲の外（クリップ開始直後で
+    /// 過去区間が足りない部分など）の列は透明のまま（過去のスペクトルで埋めない）。
+    /// 描画は列×行の小さいビットマップを作ってフレーム全体へ拡大する（拡大は
+    /// 補間なし＝列と行の境界がそのまま見える）。
+    /// </summary>
+    private static void DrawSpectrogram(
+        SKCanvas canvas, VisualizationSettings settings, IAudioVisualizationProvider provider,
+        Clip source, double sourceTime, SKColor color, BlendMode blendMode,
+        int width, int height, int frameRate)
+    {
+        using var spectrogram = BuildSpectrogramBitmap(
+            settings, provider, source, sourceTime, color, frameRate);
+        if (spectrogram is null)
+            return;
+
+        using var paint = new SKPaint
+        {
+            IsAntialias = false,
+            FilterQuality = SKFilterQuality.None,
+            BlendMode = RenderHelpers.MapBlendMode(blendMode)
+        };
+        // 描画は中心原点の座標系で行う。スペクトログラムはフレーム全面に広げる。
+        canvas.DrawBitmap(spectrogram,
+            new SKRect(-width / 2f, -height / 2f, width / 2f, height / 2f), paint);
+    }
+
+    /// <summary>
+    /// スペクトログラムの小さいビットマップ（列＝時間、行＝周波数帯）を作る。
+    /// 行 0（画像の上端）が最高帯域、最終行が最低帯域（周波数は下ほど低い）。
+    /// エネルギー 0 のセルは透明、1 で描画色そのもの（アルファも比例）。
+    /// データが1列も無ければ null。
+    /// </summary>
+    internal static SKBitmap? BuildSpectrogramBitmap(
+        VisualizationSettings settings, IAudioVisualizationProvider provider,
+        Clip source, double sourceTime, SKColor color, int frameRate)
+    {
+        var windowSeconds = VisualizationSettings.ClampSpectrogramSeconds(settings.SpectrogramSeconds);
+        var rows = (int)Math.Clamp(settings.BandCount, 4, 128);
+        var columns = Math.Max(1, (int)Math.Round(windowSeconds * SpectrogramColumnsPerSecond));
+
+        // 音源の使用範囲（素材内時刻）。この範囲の外の列は描かない。
+        var sourceStart = source.GetInPointSeconds(frameRate);
+        var sourceEnd = sourceStart + source.GetSourceDurationSeconds(frameRate);
+
+        // Unpremul で作る：SetPixel の色（非プリマルチプライ）をそのまま保持し、
+        // キャンバスへ描くときに Skia が正しく変換する。
+        var bitmap = new SKBitmap(new SKImageInfo(columns, rows, SKColorType.Bgra8888, SKAlphaType.Unpremul));
+        var drawnColumns = 0;
+        for (var c = 0; c < columns; c++)
+        {
+            // 列の中心時刻。右端の列の中心が sourceTime の少し手前になる
+            // （右端＝sourceTime に揃え、列はその幅ぶん過去へ伸びる）。
+            var columnTime = sourceTime - windowSeconds + (c + 0.5) / columns * windowSeconds;
+            if (columnTime < sourceStart || columnTime > sourceEnd)
+                continue; // 音源が鳴っていない区間は透明のまま。
+
+            var bands = provider.GetSpectrumBands(
+                source.Id, columnTime, rows, settings.LowHz, settings.HighHz, settings.Logarithmic);
+            if (bands.Length == 0)
+                continue;
+            drawnColumns++;
+            var count = Math.Min(rows, bands.Length);
+            for (var band = 0; band < count; band++)
+            {
+                var value = Math.Clamp(bands[band] * settings.Gain, 0, 1);
+                if (value <= 0)
+                    continue;
+                // 画像の行は上が高周波。帯域インデックス 0（最低帯域）は最下行。
+                var y = rows - 1 - band;
+                var alpha = (byte)Math.Clamp(Math.Round(color.Alpha * value), 0, 255);
+                bitmap.SetPixel(c, y, new SKColor(color.Red, color.Green, color.Blue, alpha));
+            }
+        }
+
+        if (drawnColumns == 0)
+        {
+            bitmap.Dispose();
+            return null;
+        }
+        return bitmap;
     }
 
     /// <summary>
