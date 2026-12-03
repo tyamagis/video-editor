@@ -45,6 +45,16 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IProjectSess
     /// <summary>音声再生の開始世代。ピーク解析を待っている間に再生が止められたり
     /// 鳴らし直されたりしたら、古い世代の再生は捨てる。</summary>
     private int _audioPlayGeneration;
+
+    /// <summary>再生時計のアンカー：再生を開始（または付け替えた）フレームと、
+    /// その瞬間の Stopwatch タイムスタンプ。再生ヘッド位置はこのアンカー＋
+    /// 経過時間から導く（PlaybackClock）。</summary>
+    private long _playAnchorFrame;
+    private long _playAnchorTimestamp;
+
+    /// <summary>AdvancePlayhead が再生ヘッドを更新している最中か。この間の
+    /// PlayheadFrame 変更は外部シーク扱い（アンカー付け替え）をしない。</summary>
+    private bool _advancingPlayhead;
     private long _playheadFrame;
     private bool _isPlaying;
     private bool _showWaveform = true;

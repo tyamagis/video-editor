@@ -3,6 +3,7 @@
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
@@ -24,6 +25,12 @@ public sealed partial class MainViewModel
         set
         {
             _playheadFrame = Math.Clamp(value, 0, Math.Max(0, Project.DurationFrames));
+            // 再生中の外部シーク（ルーラーのドラッグ等）は、再生時計の
+            // アンカーを新しい位置へ付け替える。時計が古いアンカーから
+            // 進み続けると、ドラッグした位置へ再生ヘッドが引き戻される。
+            // タイマー自身の更新（AdvancePlayhead）は付け替えの対象外。
+            if (_isPlaying && !_advancingPlayhead)
+                AnchorPlaybackClock();
             OnPropertyChanged();
             OnPropertyChanged(nameof(PlayheadPositionText));
             OnPropertyChanged(nameof(CanAddKeyframeAtPlayhead));
@@ -44,6 +51,11 @@ public sealed partial class MainViewModel
             _isPlaying = value;
             if (value)
             {
+                // タイマー間隔はプロジェクトのフレームレートに合わせる
+                // （位置の正確さは間隔ではなく経過時間の時計が担う）。
+                _playTimer.Interval = TimeSpan.FromSeconds(
+                    FrameTime.FrameDurationSeconds(Project.FrameRate));
+                AnchorPlaybackClock();
                 _playTimer.Start();
                 StartAudioAtPlayhead();
                 // バインドの音源解析を裏で走らせる（終わるまでバインドは無音扱い）。
@@ -87,16 +99,44 @@ public sealed partial class MainViewModel
             PlayheadFrame, frames, Project.DurationFrames);
     }
 
+    /// <summary>
+    /// 再生時計のアンカー（開始フレームと開始時刻）を今の再生ヘッド位置に
+    /// 合わせ直す。再生開始・再生中のシーク・鳴らし直しのたびに呼ぶ。
+    /// </summary>
+    private void AnchorPlaybackClock()
+    {
+        _playAnchorFrame = PlayheadFrame;
+        _playAnchorTimestamp = Stopwatch.GetTimestamp();
+    }
+
+    /// <summary>
+    /// タイマーの Tick で再生ヘッドを進める。進める量は Tick の回数ではなく
+    /// アンカーからの経過時間で決める（PlaybackClock）。Tick が描画負荷で
+    /// 遅れても、実時間で進む音声とのずれが溜まらない。Tick は表示を
+    /// 更新する契機にすぎない。
+    /// </summary>
     private void AdvancePlayhead()
     {
-        var next = PlayheadFrame + 1;
-        if (next >= Project.DurationFrames && Project.DurationFrames > 0)
+        var durationFrames = Project.DurationFrames;
+        var elapsedSeconds = Stopwatch.GetElapsedTime(_playAnchorTimestamp).TotalSeconds;
+        _advancingPlayhead = true;
+        try
         {
-            PlayheadFrame = Project.DurationFrames;
-            IsPlaying = false;
-            return;
+            if (PlaybackClock.HasEnded(_playAnchorFrame, elapsedSeconds, Project.FrameRate, durationFrames))
+            {
+                PlayheadFrame = durationFrames;
+                IsPlaying = false;
+                return;
+            }
+            var frame = PlaybackClock.FrameAt(
+                _playAnchorFrame, elapsedSeconds, Project.FrameRate, durationFrames);
+            if (frame != PlayheadFrame)
+                PlayheadFrame = frame;
         }
-        PlayheadFrame = next;
+        finally
+        {
+            _advancingPlayhead = false;
+        }
     }
 
     /// <summary>再生ヘッド位置でアクティブな音声つきクリップの音を全て鳴らす。無ければ止める。逆再生クリップは逆向きに鳴らす。速度変更クリップはリサンプリングで速度を変えて鳴らす（ピッチも変わる。書き出しは atempo でピッチ保持のため、プレビューと書き出しでピッチだけが違う）。ノーマライズが有効なクリップはピークから計算したゲインを掛ける（書き出しと同じ計算・同じ提供口）。ピーク解析が終わるまで再生開始が少し遅れることがある（2回目以降はキャッシュ済み）。解析に失敗したクリップは元の音量で鳴らす。</summary>
@@ -215,6 +255,9 @@ public sealed partial class MainViewModel
     public void RestartAudioIfPlaying()
     {
         if (IsPlaying)
+        {
+            AnchorPlaybackClock();
             StartAudioAtPlayhead();
+        }
     }
 }

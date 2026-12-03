@@ -172,6 +172,9 @@ public partial class TimelineControl : UserControl
     /// <summary>クリップ → 波形データ。MainWindow が ViewModel 経由で渡す。</summary>
     public Func<Clip, WaveformData?>? WaveformProvider { get; set; }
 
+    /// <summary>GridMode の setter がコンボの選択を同期している最中か（SelectionChanged の再入防止）。</summary>
+    private bool _syncingGridModeBox;
+
     public GridMode GridMode
     {
         get => _gridMode;
@@ -179,7 +182,27 @@ public partial class TimelineControl : UserControl
         {
             _gridMode = value;
             if (GridModeBox is not null)
-                GridModeBox.SelectedIndex = (int)value;
+            {
+                // 選択肢にフレームは無い（秒と表示・挙動が同一のため）。保存値が
+                // フレームのときは「秒」が選ばれているものとして表示する。
+                var displayTag = GridModeSelection.ForDisplay(value).ToString();
+                _syncingGridModeBox = true;
+                try
+                {
+                    foreach (var obj in GridModeBox.Items)
+                    {
+                        if (obj is ComboBoxItem item && item.Tag?.ToString() == displayTag)
+                        {
+                            GridModeBox.SelectedItem = item;
+                            break;
+                        }
+                    }
+                }
+                finally
+                {
+                    _syncingGridModeBox = false;
+                }
+            }
             InvalidateTimeline();
         }
     }
@@ -271,13 +294,32 @@ public partial class TimelineControl : UserControl
 
     private void GridModeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        // setter からの同同期中は、イベントもフォーカス移動も起こさない。
+        if (_syncingGridModeBox)
+            return;
         if (GridModeBox.SelectedItem is ComboBoxItem item
             && Enum.TryParse<GridMode>(item.Tag?.ToString(), out var mode))
         {
             _gridMode = mode;
             GridModeChanged?.Invoke(this, EventArgs.Empty);
             InvalidateTimeline();
+            ReturnFocusToTimeline();
         }
+    }
+
+    /// <summary>ドロップダウンを閉じたら（選択が変わらなくても）フォーカスをタイムラインへ戻す。</summary>
+    private void GridModeBox_DropDownClosed(object? sender, EventArgs e) => ReturnFocusToTimeline();
+
+    /// <summary>
+    /// グリッド選択後、フォーカスがコンボに残ると Space（再生切替）や矢印
+    /// （コマ送り）がコンボ側に取られてしまうため、コンボがキーボードフォーカスを
+    /// 持っているときはタイムライン本体へ戻す。プログラムからの同期や
+    /// マウス操作の途中など、コンボがフォーカスを持っていないときは何もしない。
+    /// </summary>
+    private void ReturnFocusToTimeline()
+    {
+        if (GridModeBox is not null && GridModeBox.IsKeyboardFocusWithin)
+            TimelineElement?.Focus();
     }
 
     private void ShowWaveformBox_Changed(object sender, RoutedEventArgs e)
@@ -709,14 +751,19 @@ public partial class TimelineControl : UserControl
         var halfHeight = rect.Height / 2 - 4;
         var steps = Math.Max(2, (int)(visibleRight - visibleLeft));
 
+        // バケットは「その表示位置で実際に鳴る音」から引く。波形データは
+        // ファイル全体のバケット列なので、クリップの使用範囲（イン点・
+        // 長さ・速度・逆再生）を経由しないと、トリミングしたクリップで
+        // 波形と音が食い違う（写像は Core の WaveformMapping に集約）。
+        var frameRate = Project?.FrameRate ?? FrameTime.FallbackFrameRate;
+        int BucketAt(float x) => WaveformMapping.BucketIndexAt(
+            clip, (x - rect.Left) / rect.Width, data.DurationSeconds, frameRate, data.BucketCount);
+
         using var path = new SKPath();
         for (var sx = 0; sx <= steps; sx++)
         {
             var x = visibleLeft + sx;
-            var bucket = Math.Min(data.BucketCount - 1, (int)((x - rect.Left) / rect.Width * data.BucketCount));
-            if (clip.IsReversed)
-                // 逆再生では波形も左右反転する（左端が素材の末尾側になる）。
-                bucket = data.BucketCount - 1 - bucket;
+            var bucket = BucketAt(x);
             var yTop = centerY - data.MaxPeaks[bucket] * halfHeight;
             if (sx == 0)
                 path.MoveTo(x, (float)yTop);
@@ -726,9 +773,7 @@ public partial class TimelineControl : UserControl
         for (var sx = steps; sx >= 0; sx--)
         {
             var x = visibleLeft + sx;
-            var bucket = Math.Min(data.BucketCount - 1, (int)((x - rect.Left) / rect.Width * data.BucketCount));
-            if (clip.IsReversed)
-                bucket = data.BucketCount - 1 - bucket;
+            var bucket = BucketAt(x);
             var yBottom = centerY - data.MinPeaks[bucket] * halfHeight;
             path.LineTo(x, (float)yBottom);
         }
@@ -826,6 +871,9 @@ public partial class TimelineControl : UserControl
 
     private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        // タイムラインをクリックしたらキーボードフォーカスもここへ移す。
+        // これで矢印（コマ送り）・Space（再生切替）がタイムライン側で効く。
+        TimelineElement.Focus();
         var pos = e.GetPosition(TimelineElement);
         TimelineElement.CaptureMouse();
         _editSnapshotTaken = false;

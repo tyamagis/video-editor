@@ -189,13 +189,16 @@ public sealed class MenuWiringAuditTests
     }
 
     [Fact]
-    public void GridModeMenu_CoversEveryMode()
+    public void GridModeMenu_OffersExactlyTheSelectableModes()
     {
         var menu = MenuSection();
-        foreach (var mode in Enum.GetNames<GridMode>())
+        // 選択肢は GridModeSelection.Options（秒・拍）ちょうど。フレームは出さない
+        // （run 4 実機確認の指示：フレームと秒は表示・挙動が同一のため不要）。
+        foreach (var mode in GridModeSelection.Options)
         {
             Assert.Contains($"Tag=\"{mode}\"", menu);
         }
+        Assert.DoesNotContain($"Tag=\"{GridMode.Frame}\"", menu);
         var code = CodeBehind();
         Assert.Contains("_viewModel.GridMode = mode", code);
     }

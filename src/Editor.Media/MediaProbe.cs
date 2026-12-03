@@ -47,7 +47,8 @@ public sealed class MediaProbe : IMediaProbe
                 HasAudio: audio is not null,
                 VideoCodec: video?.CodecName,
                 AudioCodec: audio?.CodecName,
-                IsVariableFrameRate: DetectVariableFrameRate(avgFrameRate, realFrameRate));
+                IsVariableFrameRate: DetectVariableFrameRate(avgFrameRate, realFrameRate),
+                VideoDuration: video?.Duration);
         }
         catch (Exception ex) when (ex is not FileNotFoundException)
         {
@@ -82,6 +83,7 @@ public sealed class MediaProbe : IMediaProbe
         string? audioCodec = null;
         var hasVideo = false;
         var hasAudio = false;
+        TimeSpan? videoDuration = null;
 
         if (root.TryGetProperty("streams", out var streams))
         {
@@ -98,6 +100,11 @@ public sealed class MediaProbe : IMediaProbe
                         frameRate = ParseFrameRate(fpsElement.GetString());
                     if (stream.TryGetProperty("avg_frame_rate", out var avgFpsElement))
                         avgFrameRate = ParseFrameRate(avgFpsElement.GetString());
+                    // 映像ストリーム自身の公称長（主系の PrimaryVideoStream.Duration と同じ）。
+                    // 取れない形式では null のまま（コンテナ長で代用される）。
+                    if (stream.TryGetProperty("duration", out var streamDurationElement)
+                        && ParseDurationSeconds(streamDurationElement.GetString()) is { } streamSeconds)
+                        videoDuration = TimeSpan.FromSeconds(streamSeconds);
                 }
                 else if (codecType == "audio" && !hasAudio)
                 {
@@ -110,7 +117,7 @@ public sealed class MediaProbe : IMediaProbe
         // 主系（FFMpegCore）と揃え、代表レートは平均レート（無ければ最大レート）。
         var effectiveFrameRate = avgFrameRate > 0 ? avgFrameRate : frameRate;
         return new MediaInfo(path, duration, width, height, effectiveFrameRate, hasVideo, hasAudio,
-            videoCodec, audioCodec, DetectVariableFrameRate(avgFrameRate, frameRate));
+            videoCodec, audioCodec, DetectVariableFrameRate(avgFrameRate, frameRate), videoDuration);
     }
 
     /// <summary>

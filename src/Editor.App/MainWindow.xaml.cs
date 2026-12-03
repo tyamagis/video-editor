@@ -193,9 +193,10 @@ public partial class MainWindow : Window
         // テキスト入力中・コンボボックス操作中・チェックボックス操作中はショートカットを無効化する。
         if (Keyboard.FocusedElement is TextBox or ComboBox or CheckBox)
             return;
-        // 矢印・Home/End はスライダーやリストが自前で使うキーなので、
-        // それらにフォーカスがあるときはトランスポート側で横取りしない。
-        var focusUsesNavigationKeys = Keyboard.FocusedElement is Slider or ListBox or ListBoxItem;
+        // 矢印・Home/End・Space（トランスポートキー）はここでは扱わない。
+        // PreviewKeyDown（トンネル段階）で TransportKeyPolicy により一元判定する。
+        // バブル段階で判定すると、Slider の CommandBinding 経由の値変更と
+        // 二重に効いてしまうため、このハンドラには残さない。
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && e.Key == Key.G)
             _viewModel.UngroupSelectedClip();
         else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key == Key.G)
@@ -222,27 +223,68 @@ public partial class MainWindow : Window
             _viewModel.Undo();
         else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key == Key.Y)
             _viewModel.Redo();
-        else if (!focusUsesNavigationKeys && e.Key == Key.Home)
-            _viewModel.GoToStart();
-        else if (!focusUsesNavigationKeys && e.Key == Key.End)
-            _viewModel.GoToEnd();
-        else if (!focusUsesNavigationKeys && e.Key == Key.Left)
-            _viewModel.StepFrame(-1);
-        else if (!focusUsesNavigationKeys && e.Key == Key.Right)
-            _viewModel.StepFrame(1);
     }
 
-    /// <summary>Space で再生・停止を切り替える。テキスト入力中とコンボボックス操作中、チェックボックス操作中は除外する。</summary>
+    /// <summary>
+    /// トランスポートキー（矢印・Home/End・Space）をトンネル段階で一元判定する。
+    /// 判定表は Core の TransportKeyPolicy（テストで担保）。フォーカス先の
+    /// コントロールが自前で使うキーは横取りせず、ウィンドウ側で処理したキーは
+    /// Handled にして後段（KeyDown バブル・コントロール側の処理）へ渡さない。
+    /// バブル段階（KeyDown）で判定していた頃は、Slider の矢印処理が
+    /// CommandBinding（キージャスチャ）経由で KeyDown を Handled にしないため、
+    /// スライダーとフレーム送りが二重に効いていた。
+    /// </summary>
     private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_viewModel is null)
             return;
-        if (e.Key == Key.Space && Keyboard.FocusedElement is not TextBox and not ComboBox and not CheckBox)
+        var action = TransportKeyPolicy.Decide(
+            ClassifyKeyFocus(Keyboard.FocusedElement), ClassifyTransportKey(e.Key));
+        switch (action)
         {
-            _viewModel.IsPlaying = !_viewModel.IsPlaying;
-            e.Handled = true;
+            case TransportKeyAction.StepBackward:
+                _viewModel.StepFrame(-1);
+                e.Handled = true;
+                break;
+            case TransportKeyAction.StepForward:
+                _viewModel.StepFrame(1);
+                e.Handled = true;
+                break;
+            case TransportKeyAction.GoToStart:
+                _viewModel.GoToStart();
+                e.Handled = true;
+                break;
+            case TransportKeyAction.GoToEnd:
+                _viewModel.GoToEnd();
+                e.Handled = true;
+                break;
+            case TransportKeyAction.TogglePlayPause:
+                _viewModel.IsPlaying = !_viewModel.IsPlaying;
+                e.Handled = true;
+                break;
         }
     }
+
+    /// <summary>フォーカス要素を TransportKeyPolicy の分類へ写す（薄い変換のみ）。</summary>
+    private static KeyFocusKind ClassifyKeyFocus(object? focusedElement) => focusedElement switch
+    {
+        System.Windows.Controls.Primitives.TextBoxBase => KeyFocusKind.TextInput,
+        ComboBox => KeyFocusKind.DropDown,
+        CheckBox => KeyFocusKind.ToggleSwitch,
+        Slider or ListBox or ListBoxItem => KeyFocusKind.NavigationKeyConsumer,
+        _ => KeyFocusKind.Normal
+    };
+
+    /// <summary>キーを TransportKeyPolicy の対象キーへ写す（薄い変換のみ）。</summary>
+    private static TransportKey ClassifyTransportKey(Key key) => key switch
+    {
+        Key.Left => TransportKey.Left,
+        Key.Right => TransportKey.Right,
+        Key.Home => TransportKey.Home,
+        Key.End => TransportKey.End,
+        Key.Space => TransportKey.Space,
+        _ => TransportKey.Other
+    };
 
     private async void ImportMenu_Click(object sender, RoutedEventArgs e)
     {
@@ -303,6 +345,31 @@ public partial class MainWindow : Window
             return;
         DragDrop.DoDragDrop((DependencyObject)sender,
             new DataObject(DataFormats.StringFormat, item.SourcePath), DragDropEffects.Copy);
+    }
+
+    /// <summary>素材プールへのドラッグ。Explorer のファイルだけを受け付ける（プール内ドラッグ等の他の形式は素通りさせる）。</summary>
+    private void MediaPool_DragOver(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+            return;
+        e.Effects = DragDropEffects.Copy;
+        e.Handled = true;
+    }
+
+    /// <summary>素材プールへ Explorer からドロップされたら、配置せず読み込みだけ行う。</summary>
+    private async void MediaPool_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
+            return;
+        e.Handled = true;
+        try
+        {
+            await _viewModel.ImportDroppedFilesToPoolAsync(files).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _viewModel.StatusMessage = $"ドロップしたファイルの読み込みに失敗しました：{ex.Message}";
+        }
     }
 
     private void SaveMenu_Click(object sender, RoutedEventArgs e) => SaveProjectOrShowDialog();
@@ -798,7 +865,7 @@ public partial class MainWindow : Window
         RefreshPreviewResolutionChecks();
     }
 
-    /// <summary>グリッド表示（フレーム／秒／拍）を切り替える。実体は ViewModel の GridMode（タイムラインへは PropertyChanged 経由で同期される）。</summary>
+    /// <summary>グリッド表示（秒／拍）を切り替える。実体は ViewModel の GridMode（タイムラインへは PropertyChanged 経由で同期される）。フレームは選択肢に出さない（Core の GridModeSelection 参照）。</summary>
     private void GridModeMenuItem_Click(object sender, RoutedEventArgs e)
     {
         if (sender is MenuItem { Tag: string tag }
@@ -809,14 +876,15 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>グリッドサブメニューのチェックを、今の GridMode に合わせ直す。</summary>
+    /// <summary>グリッドサブメニューのチェックを、今の GridMode に合わせ直す。保存値がフレームのときは表示上「秒」に寄せる（GridModeSelection.ForDisplay）。</summary>
     private void RefreshGridModeChecks()
     {
+        var displayMode = GridModeSelection.ForDisplay(_viewModel.GridMode);
         foreach (var obj in GridModeMenu.Items)
         {
             if (obj is MenuItem item && item.Tag is string tag
                 && Enum.TryParse<GridMode>(tag, out var mode))
-                item.IsChecked = _viewModel.GridMode == mode;
+                item.IsChecked = displayMode == mode;
         }
     }
 

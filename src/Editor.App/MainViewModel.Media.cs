@@ -193,6 +193,46 @@ public sealed partial class MainViewModel
         return placed;
     }
 
+    /// <summary>
+    /// Explorer から素材プールへドロップされたファイルを、配置せず読み込みだけ
+    /// 行う（タイムラインへのドロップ HandleDroppedFilesAsync のプール版）。
+    /// 読み込みは既存の AddMediaAsync（プローブ＋波形キャッシュ＋プール同期）を
+    /// そのまま使う。登録済みのパスは AddMediaAsync 側の規則で置き換えになる。
+    /// 対応種別でない拡張子と読み込みに失敗したファイルは、ファイル名を挙げて
+    /// ステータス表示で知らせる（成功分の StatusMessage より後に上書きする）。
+    /// </summary>
+    /// <returns>読み込んだファイルの数。</returns>
+    public async Task<int> ImportDroppedFilesToPoolAsync(IReadOnlyList<string> paths)
+    {
+        var imported = 0;
+        var failed = new List<string>();
+        foreach (var path in paths)
+        {
+            if (!MediaFileClassification.IsSupported(path))
+            {
+                failed.Add(Path.GetFileName(path));
+                continue;
+            }
+            try
+            {
+                await AddMediaAsync(path).ConfigureAwait(true);
+                imported++;
+            }
+            catch (Exception)
+            {
+                failed.Add(Path.GetFileName(path));
+            }
+        }
+
+        if (failed.Count > 0)
+        {
+            StatusMessage = imported > 0
+                ? $"素材プールに {imported} 件を読み込みました。読み込めなかったファイル：{string.Join("、", failed)}"
+                : $"読み込めなかったファイル：{string.Join("、", failed)}";
+        }
+        return imported;
+    }
+
     /// <summary>テキストクリップを再生ヘッド位置に追加する。</summary>
     public void AddTextClip(string text)
     {

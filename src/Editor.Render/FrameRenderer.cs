@@ -56,11 +56,19 @@ public sealed class TimelineFrameRenderer : IFrameRenderer
     }
 
     /// <summary>
-    /// 素材の公称の長さ（秒）。プローブが無い・失敗した場合は null（＝上限を設けない）。
-    /// クリップの使用範囲が素材の公称長を超えている場合、その超過分は「素材が無い」
+    /// 素材の映像の公称の長さ（秒）。プローブが無い・失敗した場合は null（＝上限を設けない）。
+    /// クリップの使用範囲が映像の公称長を超えている場合、その超過分は「素材が無い」
     /// 区間であり、終端保持で最終フレームを引き延ばして見せるべきではない。
     /// 終端保持は公称長の中で実フレームが少し足りないドリフト専用で、公称長を
     /// 超えた要求は素材の外なので描かない（背景になる）。
+    /// 基準は映像ストリーム自身の公称長（MediaInfo.VideoDuration）であり、
+    /// コンテナ長（Duration）ではない。コンテナ長は音声など他のストリームで
+    /// 水増しされることがあり（例：映像 3.8 秒・音声 4.0 秒では 4.0 秒になる）、
+    /// それを基準にすると、映像が実際に終わっている区間まで描画を許可して
+    /// しまい、単調駆動（書き出し）では終端保持の最終フレームが残り続ける。
+    /// 一方その位置への単発シーク（プレビュー）ではフレームが取れず背景に
+    /// なるため、プレビューと書き出しで結果が食い違った（実機確認で判明）。
+    /// 映像ストリームの長さが取れない素材だけ、従来どおりコンテナ長で代用する。
     /// </summary>
     private async Task<double?> GetSourceDurationSecondsAsync(string sourcePath, CancellationToken ct)
     {
@@ -72,8 +80,14 @@ public sealed class TimelineFrameRenderer : IFrameRenderer
         try
         {
             var info = await _mediaProbe.ProbeAsync(sourcePath, ct).ConfigureAwait(false);
-            if (info.HasVideo && info.Duration > TimeSpan.Zero)
-                duration = info.Duration.TotalSeconds;
+            if (info.HasVideo)
+            {
+                var effective = info.VideoDuration is { } videoDuration && videoDuration > TimeSpan.Zero
+                    ? videoDuration
+                    : info.Duration;
+                if (effective > TimeSpan.Zero)
+                    duration = effective.TotalSeconds;
+            }
         }
         catch
         {
