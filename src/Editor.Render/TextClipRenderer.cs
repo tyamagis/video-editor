@@ -175,11 +175,11 @@ internal static class TextClipRenderer
             ImageFilter = blurFilter
         };
 
-        var textWidth = paint.MeasureText(clip.Text);
         canvas.Save();
         canvas.Translate((float)(width / 2.0 + state.PositionX), (float)(height / 2.0 + state.PositionY));
         canvas.RotateDegrees((float)state.RotationDegrees);
-        canvas.DrawText(clip.Text, -textWidth / 2, paint.TextSize * 0.35f, paint);
+        DrawTextBlock(canvas, paint, clip, TextAnimationState.Identity,
+            paint.Color, state.Opacity, state.Scale);
         canvas.Restore();
     }
 
@@ -216,15 +216,14 @@ internal static class TextClipRenderer
             ImageFilter = blurFilter
         };
 
-        var fullWidth = paint.MeasureText(clip.Text);
         canvas.Save();
         canvas.Translate(
             (float)(width / 2.0 + state.PositionX + anim.OffsetXFraction * height),
             (float)(height / 2.0 + state.PositionY + anim.OffsetYFraction * height));
         canvas.RotateDegrees((float)state.RotationDegrees);
-        DrawTextSegments(canvas, paint, clip.Text, anim,
+        DrawTextBlock(canvas, paint, clip, anim,
             ParseHighlightColor(clip.AnimationIn?.HighlightColorHex, effectiveOpacity),
-            -fullWidth / 2, paint.TextSize * 0.35f);
+            effectiveOpacity, effectiveScale);
         canvas.Restore();
     }
 
@@ -249,25 +248,15 @@ internal static class TextClipRenderer
             IsAntialias = true
         };
 
-        if (anim.IsIdentity)
-        {
-            // 従来通り：フルテキストを1回で描く。
-            var textWidth = paint.MeasureText(clip.Text);
-            canvas.DrawText(clip.Text,
-                (float)(width / 2.0 - textWidth / 2),
-                (float)(height / 2.0 + paint.TextSize * 0.35f),
-                paint);
-            return;
-        }
-
-        if (effectiveScale <= 0)
+        if (!anim.IsIdentity && effectiveScale <= 0)
             return; // 見えないので描かない。
 
-        var fullWidth = paint.MeasureText(clip.Text);
-        DrawTextSegments(canvas, paint, clip.Text, anim,
+        canvas.Save();
+        canvas.Translate(width / 2.0f, height / 2.0f);
+        DrawTextBlock(canvas, paint, clip, anim,
             ParseHighlightColor(clip.AnimationIn?.HighlightColorHex, 1.0),
-            (float)(width / 2.0 - fullWidth / 2),
-            (float)(height / 2.0 + paint.TextSize * 0.35f));
+            1.0, effectiveScale);
+        canvas.Restore();
     }
 
     /// <summary>
@@ -283,36 +272,122 @@ internal static class TextClipRenderer
         return elements;
     }
 
+    /// <summary>クリップ内改行でテキストを行に割る（CRLF / CR / LF をすべて改行として扱う）。</summary>
+    private static string[] SplitLines(string text)
+        => text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+
     /// <summary>
-    /// 分割描画の共通ヘルパー（直接パスとオフスクリーンパスの両方で使う）。
-    /// 表示する先頭 VisibleCharCount 要素だけを描く（タイプライター。-1 = 全文字）。
-    /// カラオケは先頭 HighlightedCharCount 要素をハイライト色で、残りを基本色（paint.Color）で描く。
-    /// 表示部分はフルテキストの左端（leftX）に揃えて描く：中央揃えの基準はフルテキストの幅で
-    /// 取るため、文字が増えても表示位置がブレない。ハイライト無し・全文字表示の場合は
-    /// フルテキストを1回で描く（従来の描画と等しい）。
-    /// 空文字・VisibleCharCount=0・charCount を超える指定では何も描かないか全文字を描き、クラッシュしない。
+    /// テキストブロックを現在の変換の原点（ブロック中心）に描く共通ヘルパー
+    /// （直接パスとオフスクリーンパスの両方で使う）。
+    /// レイアウト：行送りは TextSize × TextLineHeight。ブロックは縦方向に中央揃えで、
+    /// 1行のときのベースラインは従来どおり中心 + TextSize*0.35（従来描画と一致させる）。
+    /// 横方向は TextAlignment で各行をブロック幅（最長行の幅）基準に寄せる
+    /// （中央が従来の描画）。背景ボックス（不透明度 &gt; 0）はテキスト塊の背後に
+    /// パディング付きで先に描き、縁取り（太さ &gt; 0）は塗りの前にストロークで描く。
+    /// アニメーションの文字数（VisibleCharCount / HighlightedCharCount）は評価側が
+    /// 改行も1要素として数えるため、行間でも改行1要素ぶんを消費して配分する
+    /// （複数行でもタイプライター／カラオケの進行が単一行のときとずれしない）。
     /// </summary>
-    private static void DrawTextSegments(
-        SKCanvas canvas, SKPaint paint, string text, TextAnimationState anim,
-        SKColor highlightColor, float leftX, float baselineY)
+    private static void DrawTextBlock(
+        SKCanvas canvas, SKPaint paint, Clip clip, TextAnimationState anim,
+        SKColor highlightColor, double opacity, double scale)
     {
-        var elements = SplitTextElements(text);
-        var total = elements.Count;
-        if (total == 0)
-            return;
+        var textSize = paint.TextSize;
+        var lines = SplitLines(clip.Text);
+        var lineHeightPx = textSize * (float)clip.TextLineHeight;
+        var widths = new float[lines.Length];
+        for (var i = 0; i < lines.Length; i++)
+            widths[i] = paint.MeasureText(lines[i]);
+        var blockWidth = widths.Length > 0 ? widths.Max() : 0f;
+        var firstBaseline = -lineHeightPx * (lines.Length - 1) / 2f + textSize * 0.35f;
 
-        var visible = anim.VisibleCharCount < 0
-            ? total
-            : Math.Clamp(anim.VisibleCharCount, 0, total);
-        if (visible == 0)
-            return;
-
-        var highlight = Math.Clamp(anim.HighlightedCharCount, 0, visible);
-
-        if (highlight == 0 && visible == total)
+        float LineLeft(int i) => clip.TextAlignment switch
         {
-            // 分割不要：フルテキストを1回で描く。
-            canvas.DrawText(text, leftX, baselineY, paint);
+            TextAlignment.Left => -blockWidth / 2f,
+            TextAlignment.Right => blockWidth / 2f - widths[i],
+            _ => -widths[i] / 2f
+        };
+
+        // 背景ボックス：テキスト塊の背後にパディング付きで描く。
+        if (clip.TextBackgroundOpacity > 0)
+        {
+            var padX = textSize * 0.35f;
+            var padY = textSize * 0.2f;
+            var top = firstBaseline - textSize * 0.85f;
+            var bottom = firstBaseline + lineHeightPx * (lines.Length - 1) + textSize * 0.45f;
+            using var bgPaint = new SKPaint
+            {
+                Color = RenderHelpers.ParseColor(
+                    clip.TextBackgroundColorHex, opacity * clip.TextBackgroundOpacity),
+                Style = SKPaintStyle.Fill,
+                BlendMode = paint.BlendMode
+            };
+            canvas.DrawRect(new SKRect(
+                -blockWidth / 2f - padX, top - padY,
+                blockWidth / 2f + padX, bottom + padY), bgPaint);
+        }
+
+        // 縁取り：塗りと同じ文字配分で、塗りより先にストロークだけを描く。
+        if (clip.TextOutlineWidth > 0)
+        {
+            using var outlinePaint = new SKPaint
+            {
+                Typeface = paint.Typeface,
+                TextSize = textSize,
+                Color = RenderHelpers.ParseColor(clip.TextOutlineColorHex, opacity),
+                IsAntialias = true,
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = (float)(clip.TextOutlineWidth * scale),
+                StrokeJoin = SKStrokeJoin.Round,
+                BlendMode = paint.BlendMode,
+                ImageFilter = paint.ImageFilter
+            };
+            DrawAllLines(outlinePaint, outlinePaint.Color);
+        }
+
+        DrawAllLines(paint, highlightColor);
+
+        void DrawAllLines(SKPaint p, SKColor hl)
+        {
+            var remainingVisible = anim.VisibleCharCount < 0 ? int.MaxValue : anim.VisibleCharCount;
+            var remainingHighlight = anim.HighlightedCharCount;
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var elements = SplitTextElements(lines[i]);
+                var visible = Math.Clamp(remainingVisible, 0, elements.Count);
+                if (remainingVisible != int.MaxValue)
+                    remainingVisible -= visible;
+                var highlight = Math.Clamp(remainingHighlight, 0, visible);
+                remainingHighlight -= highlight;
+                DrawLineSegments(canvas, p, lines[i], elements, visible, highlight, hl,
+                    LineLeft(i), firstBaseline + lineHeightPx * i);
+                if (i + 1 < lines.Length)
+                {
+                    // 改行も評価側では1要素として数えられるため、そのぶんを消費する。
+                    if (remainingVisible != int.MaxValue && remainingVisible > 0)
+                        remainingVisible--;
+                    if (remainingHighlight > 0)
+                        remainingHighlight--;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 1行ぶんの分割描画。先頭 visible 要素だけを描き（タイプライター）、先頭
+    /// highlight 要素はハイライト色にする（カラオケ）。ハイライト無し・全要素表示の
+    /// 場合は行全体を1回で描く（従来の描画と等しい）。
+    /// </summary>
+    private static void DrawLineSegments(
+        SKCanvas canvas, SKPaint paint, string line, List<string> elements,
+        int visible, int highlight, SKColor highlightColor, float leftX, float baselineY)
+    {
+        if (visible == 0 || elements.Count == 0)
+            return;
+
+        if (highlight == 0 && visible == elements.Count)
+        {
+            canvas.DrawText(line, leftX, baselineY, paint);
             return;
         }
 
