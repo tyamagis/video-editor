@@ -15,9 +15,14 @@
                 IsChecked="True" Checked="ShowWaveformBox_Changed" Unchecked="ShowWaveformBox_Changed" />
       <CheckBox x:Name="SnapBox" Content="スナップ" Margin="12,0,0,0" IsChecked="True" Foreground="{StaticResource AppForeground}"
                 ToolTip="移動・トリミング時にマーカー・他クリップの端・再生ヘッド・拍（拍グリッド時）へ吸着します（閾値 8px）。Alt+トリミングでリップル、Ctrl+クリックで複数選択（グループ化用）" />
+      <CheckBox x:Name="FollowBox" Content="再生ヘッドに追従" Margin="12,0,0,0" IsChecked="True" Foreground="{StaticResource AppForeground}"
+                Checked="FollowBox_Changed" Unchecked="FollowBox_Changed"
+                ToolTip="再生中に再生ヘッドが画面外へ出たら、表示が追従してスクロールします。オフのときは自動では一切動きません" />
       <TextBlock Text="ズーム" VerticalAlignment="Center" Margin="12,0,4,0" Foreground="{StaticResource AppForeground}" />
-      <Slider x:Name="ZoomSlider" Width="120" Minimum="0.5" Maximum="16" Value="3"
-              VerticalAlignment="Center" ValueChanged="ZoomSlider_ValueChanged" Foreground="{StaticResource AppForeground}" />
+      <Slider x:Name="ZoomSlider" Width="120" Minimum="0" Maximum="1" Value="0.75"
+              VerticalAlignment="Center" ValueChanged="ZoomSlider_ValueChanged" Foreground="{StaticResource AppForeground}"
+              ToolTip="ズーム（対数スケール）。Ctrl+ホイールでも、カーソル位置を固定して拡縮できます" />
+      <Button x:Name="FitViewButton" Content="全体表示" Margin="6,0,0,0" Click="FitViewButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" ToolTip="プロジェクト全体が画面に収まるようズームアウトします" />
       <Button x:Name="SplitButton" Content="分割 (S)" Margin="12,0,0,0" Click="SplitButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
       <Button x:Name="AddMarkerButton" Content="マーカー追加 (M)" Margin="12,0,0,0" Click="AddMarkerButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" />
       <Button x:Name="PrevMarkerButton" Margin="6,0,0,0" Click="PrevMarkerButton_Click" Style="{StaticResource IconButtonStyle}" ToolTip="前のマーカー (Ctrl+M)">
@@ -30,9 +35,12 @@
       <Button x:Name="AddAudioTrackButton" Content="＋音声トラック" Margin="6,0,0,0" Click="AddAudioTrackButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" ToolTip="音声トラックを追加します" />
       <Button x:Name="AddTextTrackButton" Content="＋テキストトラック" Margin="6,0,0,0" Click="AddTextTrackButton_Click" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}" ToolTip="テキストトラックを追加します" />
     </StackPanel>
+    <ScrollBar x:Name="TimelineScrollBar" DockPanel.Dock="Bottom" Orientation="Horizontal" Height="14"
+               Minimum="0" Maximum="0" Value="0" Scroll="TimelineScrollBar_Scroll" />
     <skia:SKElement x:Name="TimelineElement" PaintSurface="OnPaintSurface" Focusable="True"
                     MouseLeftButtonDown="OnMouseLeftButtonDown"
                     MouseMove="OnMouseMove"
+                    MouseWheel="OnMouseWheel"
                     MouseLeftButtonUp="OnMouseLeftButtonUp" />
   </DockPanel>
 </UserControl>

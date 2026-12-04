@@ -7,6 +7,7 @@
 
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using Editor.Audio;
@@ -123,22 +124,201 @@ public partial class TimelineControl : UserControl
     private GridMode _gridMode = GridMode.Frame;
     private bool _showWaveform = true;
 
+    private EditorProject? _project;
+    private long _playheadFrame;
+    private double _pixelsPerFrame = TimelineViewport.DefaultPixelsPerFrame;
+    private double _scrollOffsetFrames;
+    private bool _followPlayhead = true;
+    private bool _syncingZoomSlider;
+    private bool _syncingScrollBar;
+    private bool _syncingFollowBox;
+
     public TimelineControl()
     {
         InitializeComponent();
+        // 表示幅が変わると見えるフレーム数が変わるため、スクロール範囲を
+        // 計算し直し、オフセットを範囲内へ戻す。
+        TimelineElement.SizeChanged += (_, _) =>
+        {
+            UpdateScrollBar();
+            SetScrollOffsetFrames(_scrollOffsetFrames);
+        };
+        // ズームスライダーの初期位置を既定ズームに正確に合わせる
+        // （XAML の初期値 0.75 は概算のため）。
+        _pixelsPerFrame = TimelineViewport.DefaultPixelsPerFrame;
+        SyncZoomSlider();
     }
 
-    public EditorProject? Project { get; set; }
+    public EditorProject? Project
+    {
+        get => _project;
+        set
+        {
+            if (ReferenceEquals(_project, value))
+            {
+                // 同じプロジェクトの再通知（編集のたびに届く）では表示位置を
+                // 動かさず、内容の長さに合わせてスクロール範囲だけ更新する。
+                UpdateScrollBar();
+                return;
+            }
+            _project = value;
+            _scrollOffsetFrames = 0;
+            UpdateScrollBar();
+            InvalidateTimeline();
+        }
+    }
 
-    /// <summary>再生ヘッド位置（プロジェクトフレーム）。</summary>
-    public long PlayheadFrame { get; set; }
+    /// <summary>
+    /// 再生ヘッド位置（プロジェクトフレーム）。追従が有効なとき、ヘッドが
+    /// 画面外へ出たら表示を寄せる（計算は Core の TimelineViewport）。
+    /// </summary>
+    public long PlayheadFrame
+    {
+        get => _playheadFrame;
+        set
+        {
+            _playheadFrame = value;
+            if (_followPlayhead)
+                EnsurePlayheadVisible();
+        }
+    }
 
-    /// <summary>ズーム（1フレームあたりのピクセル数）。</summary>
-    public double PixelsPerFrame { get; set; } = 3;
+    /// <summary>ズーム（1フレームあたりのピクセル数）。範囲は TimelineViewport の [下限, 上限] へ丸める。</summary>
+    public double PixelsPerFrame
+    {
+        get => _pixelsPerFrame;
+        set
+        {
+            var clamped = TimelineViewport.ClampPixelsPerFrame(value);
+            if (Math.Abs(clamped - _pixelsPerFrame) < 1e-12)
+                return;
+            _pixelsPerFrame = clamped;
+            SyncZoomSlider();
+            UpdateScrollBar();
+            // ズームで表示範囲が変わるため、オフセットを範囲内へ戻す。
+            SetScrollOffsetFrames(_scrollOffsetFrames);
+        }
+    }
+
+    /// <summary>横スクロールのオフセット（フレーム、実数）。0 がプロジェクト先頭。</summary>
+    public double ScrollOffsetFrames => _scrollOffsetFrames;
+
+    /// <summary>
+    /// 再生ヘッド追従の有効・無効。オフのときは自動スクロールを一切しない。
+    /// ヘッダーのチェックボックスと表示メニューはこのプロパティを共有する。
+    /// </summary>
+    public bool FollowPlayhead
+    {
+        get => _followPlayhead;
+        set
+        {
+            _followPlayhead = value;
+            if (FollowBox is not null && FollowBox.IsChecked != value)
+            {
+                _syncingFollowBox = true;
+                FollowBox.IsChecked = value;
+                _syncingFollowBox = false;
+            }
+            if (value)
+                EnsurePlayheadVisible();
+        }
+    }
+
+    /// <summary>表示に使う内容の長さ（フレーム）。ルーラーの最小表示（10秒）と揃える。</summary>
+    private long ContentFrames => Project is null
+        ? 0
+        : Math.Max(Project.DurationFrames, 10L * FrameTime.EffectiveFrameRate(Project.FrameRate));
+
+    /// <summary>タイムライン本体の表示幅（px）。レイアウト前は 0。</summary>
+    private double ViewportWidthPx => TimelineElement?.ActualWidth ?? 0;
+
+    /// <summary>フレーム位置の画面 X 座標（スクロールオフセットを差し引く）。</summary>
+    private float XAtFrame(double frame)
+        => (float)((frame - _scrollOffsetFrames) * _pixelsPerFrame);
+
+    /// <summary>画面 X 座標のフレーム位置（実数、スクロールオフセットを含む）。</summary>
+    private double FrameAtX(double x)
+        => _scrollOffsetFrames + x / Math.Max(0.1, _pixelsPerFrame);
 
     /// <summary>ピクセル位置を最も近いフレームにする。</summary>
     private long FrameAtPixel(double x)
-        => Math.Max(0, (long)Math.Round(x / Math.Max(0.1, PixelsPerFrame), MidpointRounding.AwayFromZero));
+        => Math.Max(0, (long)Math.Round(FrameAtX(x), MidpointRounding.AwayFromZero));
+
+    /// <summary>スクロールオフセットを設定する（範囲への丸めは Core の TimelineViewport）。</summary>
+    private void SetScrollOffsetFrames(double offsetFrames)
+    {
+        var clamped = TimelineViewport.ClampScrollOffsetFrames(
+            offsetFrames, ContentFrames, ViewportWidthPx, _pixelsPerFrame);
+        var changed = Math.Abs(clamped - _scrollOffsetFrames) > 1e-9;
+        _scrollOffsetFrames = clamped;
+        SyncScrollBarValue();
+        if (changed)
+            InvalidateTimeline();
+    }
+
+    /// <summary>スクロールバーの範囲とつまみの大きさを、今の表示範囲に合わせる。</summary>
+    private void UpdateScrollBar()
+    {
+        if (TimelineScrollBar is null || TimelineElement is null)
+            return;
+        var visible = TimelineViewport.VisibleFrames(ViewportWidthPx, _pixelsPerFrame);
+        var maxOffset = TimelineViewport.MaxScrollOffsetFrames(ContentFrames, ViewportWidthPx, _pixelsPerFrame);
+        _syncingScrollBar = true;
+        try
+        {
+            TimelineScrollBar.ViewportSize = visible;
+            // つまみの大きさが「表示幅 ÷ 内容全体」に見えるよう、Maximum は
+            // 「最大オフセット＋表示フレーム数」に置く。Value 自体は
+            // SetScrollOffsetFrames が最大オフセットまでに丸める。
+            TimelineScrollBar.Maximum = maxOffset + visible;
+            TimelineScrollBar.LargeChange = Math.Max(1, visible);
+            TimelineScrollBar.SmallChange = 1;
+            TimelineScrollBar.Value = _scrollOffsetFrames;
+        }
+        finally
+        {
+            _syncingScrollBar = false;
+        }
+    }
+
+    private void SyncScrollBarValue()
+    {
+        if (TimelineScrollBar is null)
+            return;
+        _syncingScrollBar = true;
+        TimelineScrollBar.Value = _scrollOffsetFrames;
+        _syncingScrollBar = false;
+    }
+
+    private void SyncZoomSlider()
+    {
+        if (ZoomSlider is null)
+            return;
+        _syncingZoomSlider = true;
+        ZoomSlider.Value = TimelineViewport.SliderValueFromPixelsPerFrame(_pixelsPerFrame);
+        _syncingZoomSlider = false;
+    }
+
+    /// <summary>再生ヘッドが見える範囲に入るよう、必要なら最小限だけスクロールする。</summary>
+    private void EnsurePlayheadVisible()
+    {
+        if (Project is null)
+            return;
+        var newOffset = TimelineViewport.EnsureFrameVisible(
+            _scrollOffsetFrames, _playheadFrame, ViewportWidthPx, _pixelsPerFrame);
+        if (Math.Abs(newOffset - _scrollOffsetFrames) > 1e-9)
+            SetScrollOffsetFrames(newOffset);
+    }
+
+    /// <summary>プロジェクト全体が画面に収まるようズームアウトし、先頭へ戻す（全体表示ボタン・表示メニュー）。</summary>
+    public void FitToView()
+    {
+        if (Project is null)
+            return;
+        PixelsPerFrame = TimelineViewport.FitPixelsPerFrame(ContentFrames, ViewportWidthPx);
+        SetScrollOffsetFrames(0);
+        InvalidateTimeline();
+    }
 
     private Marker? _selectedMarker;
 
@@ -331,8 +511,57 @@ public partial class TimelineControl : UserControl
 
     private void ZoomSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        PixelsPerFrame = e.NewValue;
+        // スライダーは対数スケール（0〜1）。ズームへの変換は Core に寄せる。
+        if (_syncingZoomSlider)
+            return;
+        PixelsPerFrame = TimelineViewport.PixelsPerFrameFromSliderValue(e.NewValue);
         InvalidateTimeline();
+    }
+
+    private void FitViewButton_Click(object sender, RoutedEventArgs e) => FitToView();
+
+    private void FollowBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_syncingFollowBox)
+            return;
+        FollowPlayhead = FollowBox.IsChecked == true;
+    }
+
+    private void TimelineScrollBar_Scroll(object sender, ScrollEventArgs e)
+    {
+        if (_syncingScrollBar)
+            return;
+        SetScrollOffsetFrames(e.NewValue);
+        // スクロールが終わったらフォーカスをタイムラインへ戻す。バーに
+        // フォーカスが残ると、Space（再生切替）や矢印がバー側に取られて
+        // しまうため（グリッドコンボのフォーカス対策と同じ理由）。
+        if (e.ScrollEventType == ScrollEventType.EndScroll)
+            TimelineElement.Focus();
+    }
+
+    /// <summary>
+    /// ホイールは横スクロール。Ctrl+ホイールはカーソル下のフレームを
+    /// 固定したまま拡縮する（どちらも計算は Core の TimelineViewport）。
+    /// </summary>
+    private void OnMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (Project is null)
+            return;
+        var pos = e.GetPosition(TimelineElement);
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            var factor = e.Delta > 0 ? 1.2 : 1.0 / 1.2;
+            var newZoom = TimelineViewport.ClampPixelsPerFrame(_pixelsPerFrame * factor);
+            var newOffset = TimelineViewport.ZoomAtPoint(_pixelsPerFrame, newZoom, _scrollOffsetFrames, pos.X);
+            PixelsPerFrame = newZoom;
+            SetScrollOffsetFrames(newOffset);
+        }
+        else
+        {
+            SetScrollOffsetFrames(TimelineViewport.WheelScrollOffsetFrames(
+                _scrollOffsetFrames, e.Delta, ContentFrames, ViewportWidthPx, _pixelsPerFrame));
+        }
+        e.Handled = true;
     }
 
     private void TimelineControl_DragOver(object sender, DragEventArgs e)
@@ -435,10 +664,10 @@ public partial class TimelineControl : UserControl
                 var duration = TimelineEvaluator.GetEffectiveTransitionDuration(prev, clip);
                 if (duration <= 0)
                     continue; // 隣り合っていない等、適用されない。
-                var x0 = (float)((clip.StartFrame - duration / 2.0) * PixelsPerFrame);
-                var x1 = (float)((clip.StartFrame + duration / 2.0) * PixelsPerFrame);
+                var x0 = XAtFrame(clip.StartFrame - duration / 2.0);
+                var x1 = XAtFrame(clip.StartFrame + duration / 2.0);
                 canvas.DrawRect(new SKRect(x0, y + 4, x1, y + TrackHeight - 4), zonePaint);
-                var bx = (float)(clip.StartFrame * PixelsPerFrame);
+                var bx = XAtFrame(clip.StartFrame);
                 canvas.DrawLine(bx, y + 4, bx, y + TrackHeight - 4, linePaint);
             }
         }
@@ -460,8 +689,11 @@ public partial class TimelineControl : UserControl
         if (end <= start)
             return;
 
-        var x0 = ExportRangeGeometry.StartX(start, PixelsPerFrame);
-        var x1 = ExportRangeGeometry.EndX(end, PixelsPerFrame);
+        // ジオメトリはスクロール無しの座標系で計算し、スクロール分だけ
+        // 全体を左へずらして描く（幅はオフセットに依らない）。
+        var offsetPx = (float)(_scrollOffsetFrames * PixelsPerFrame);
+        var x0 = ExportRangeGeometry.StartX(start, PixelsPerFrame) - offsetPx;
+        var x1 = ExportRangeGeometry.EndX(end, PixelsPerFrame) - offsetPx;
         using var dimPaint = new SKPaint { Color = SKColors.Black.WithAlpha(90) };
         if (x0 > 0)
             canvas.DrawRect(0, 0, x0, height, dimPaint);
@@ -471,7 +703,7 @@ public partial class TimelineControl : UserControl
         // 座標計算は ExportRangeGeometry.FillRect に寄せてテストで担保する。
         using var rangePaint = new SKPaint { Color = ColorSelectionFill.WithAlpha(64) };
         var (fillX, fillWidth) = ExportRangeGeometry.FillRect(start, end, PixelsPerFrame);
-        canvas.DrawRect(fillX, 0, fillWidth, height, rangePaint);
+        canvas.DrawRect(fillX - offsetPx, 0, fillWidth, height, rangePaint);
 
         // In/Out の線は再生ヘッドより細く・薄く引く（ヘッドは幅2・不透明）。
         using var linePaint = new SKPaint
@@ -543,9 +775,10 @@ public partial class TimelineControl : UserControl
 
         // ---- 主軸：フレーム番号（常に表示） ----
         var step = FrameLabelStep();
-        for (var frame = 0L; frame <= durationFrames; frame += step)
+        var firstFrame = Math.Max(0, (long)Math.Floor(_scrollOffsetFrames / step) * step);
+        for (var frame = firstFrame; frame <= durationFrames; frame += step)
         {
-            var x = (float)(frame * PixelsPerFrame);
+            var x = XAtFrame(frame);
             if (x > width)
                 break;
             canvas.DrawLine(x, 0, x, RulerFrameBaseline + 4, majorPaint);
@@ -554,13 +787,14 @@ public partial class TimelineControl : UserControl
         // フレーム刻みの小目盛り（十分に拡大したときだけ）。
         if (PixelsPerFrame >= 8)
         {
-            for (var frame = 0L; frame <= durationFrames; frame++)
+            var firstMinor = Math.Max(0, (long)Math.Floor(_scrollOffsetFrames));
+            for (var frame = firstMinor; frame <= durationFrames; frame++)
             {
-                if (frame % step == 0)
-                    continue;
-                var x = (float)(frame * PixelsPerFrame);
+                var x = XAtFrame(frame);
                 if (x > width)
                     break;
+                if (frame % step == 0)
+                    continue;
                 canvas.DrawLine(x, RulerFrameBaseline - 2, x, RulerFrameBaseline + 4, minorPaint);
             }
         }
@@ -583,7 +817,7 @@ public partial class TimelineControl : UserControl
                     var frame = detected.BeatTimes[i] * fps;
                     if (frame > durationFrames)
                         break;
-                    var x = (float)(frame * PixelsPerFrame);
+                    var x = XAtFrame(frame);
                     if (x > width)
                         break;
                     DrawBeatTick(canvas, x, i, framesPerBeat, barPaint, minorPaint, subPaint, ref lastLabelX);
@@ -592,23 +826,27 @@ public partial class TimelineControl : UserControl
             }
 
             // 拍はフレームから導出する（オフセット＋n×1拍フレーム。累積誤差なし）。
-            for (var i = 0; ; i++)
+            var firstBeat = framesPerBeat > 0
+                ? Math.Max(0, (long)Math.Floor((_scrollOffsetFrames - Project.BeatOffsetFrames) / framesPerBeat))
+                : 0;
+            for (var i = firstBeat; ; i++)
             {
                 var frame = Project.BeatOffsetFrames + i * framesPerBeat;
                 if (frame > durationFrames)
                     break;
-                var x = (float)(frame * PixelsPerFrame);
+                var x = XAtFrame(frame);
                 if (x > width)
                     break;
-                DrawBeatTick(canvas, x, i, framesPerBeat, barPaint, minorPaint, subPaint, ref lastLabelX);
+                DrawBeatTick(canvas, x, (int)i, framesPerBeat, barPaint, minorPaint, subPaint, ref lastLabelX);
             }
             return;
         }
 
         // ---- 下段：時間（フレーム／秒モード） ----
-        for (var second = 0L; second * fps <= durationFrames; second++)
+        var firstSecond = Math.Max(0, (long)Math.Floor(_scrollOffsetFrames / fps));
+        for (var second = firstSecond; second * fps <= durationFrames; second++)
         {
-            var x = (float)(second * fps * PixelsPerFrame);
+            var x = XAtFrame(second * fps);
             if (x > width)
                 break;
             canvas.DrawLine(x, HeaderHeight - 14, x, HeaderHeight, majorPaint);
@@ -678,8 +916,10 @@ public partial class TimelineControl : UserControl
 
     private void DrawClip(SKCanvas canvas, Clip clip, float laneY, float visibleWidth)
     {
-        var x = (float)(clip.StartFrame * PixelsPerFrame);
+        var x = XAtFrame(clip.StartFrame);
         var w = (float)(clip.DurationFrames * PixelsPerFrame);
+        if (x + w < 0 || x > visibleWidth)
+            return; // 画面外のクリップは描かない（当たり判定の対象にもならない）。
         var rect = new SKRect(x, laneY + 4, x + w, laneY + TrackHeight - 4);
         _clipRects[clip] = rect;
 
@@ -820,7 +1060,7 @@ public partial class TimelineControl : UserControl
         for (var i = 0; i < markers.Count; i++)
         {
             var marker = markers[i];
-            var x = (float)(marker.Frame * PixelsPerFrame);
+            var x = XAtFrame(marker.Frame);
             if (x < 0 || x > width)
                 continue;
 
@@ -839,7 +1079,7 @@ public partial class TimelineControl : UserControl
                 continue;
             // 次のマーカーの旗より手前・右端より手前に収まるときだけ名前を描く。
             var nextX = i + 1 < markers.Count
-                ? (float)(markers[i + 1].Frame * PixelsPerFrame)
+                ? XAtFrame(markers[i + 1].Frame)
                 : float.MaxValue;
             var textWidth = (selected ? selectedTextPaint : textPaint).MeasureText(marker.Name);
             if (x + 8 + textWidth > Math.Min(width, nextX - 4))
@@ -855,7 +1095,7 @@ public partial class TimelineControl : UserControl
             return null;
         foreach (var marker in Project.Markers)
         {
-            var x = marker.Frame * PixelsPerFrame;
+            var x = XAtFrame(marker.Frame);
             if (Math.Abs(pos.X - x) <= 6)
                 return marker;
         }
@@ -864,7 +1104,7 @@ public partial class TimelineControl : UserControl
 
     private void DrawPlayhead(SKCanvas canvas, float height)
     {
-        var x = (float)(PlayheadFrame * PixelsPerFrame);
+        var x = XAtFrame(_playheadFrame);
         using var paint = new SKPaint { Color = ColorAccent, StrokeWidth = 2, IsAntialias = true };
         canvas.DrawLine(x, 0, x, height, paint);
     }
@@ -884,8 +1124,11 @@ public partial class TimelineControl : UserControl
             // 掴めるのはルーラー上の三角周辺だけ（当たり判定は Core 側）。
             if (IsExportRangeVisible(out var rangeStart, out var rangeEnd))
             {
+                // 当たり判定はスクロール無しの座標系で計算するため、マウス位置に
+                // スクロール分を足してから渡す。
                 var handle = ExportRangeGeometry.HitTestHandle(
-                    pos.X, pos.Y, rangeStart, rangeEnd, PixelsPerFrame, HeaderHeight);
+                    pos.X + _scrollOffsetFrames * PixelsPerFrame, pos.Y,
+                    rangeStart, rangeEnd, PixelsPerFrame, HeaderHeight);
                 if (handle == ExportRangeGeometry.RangeHandle.In)
                 {
                     _dragMode = DragMode.ExportIn;
@@ -925,12 +1168,14 @@ public partial class TimelineControl : UserControl
 
             ClipSelected?.Invoke(this, clip);
             CaptureDragOrigins(clip);
-            if (Math.Abs(pos.X - rect.Right) <= 6)
+            // 端の当たり判定は Core の ClipTrimming（ドラッグ中のクランプと同じ規則）。
+            var edge = ClipTrimming.EdgeAt(pos.X, rect.Left, rect.Width);
+            if (edge == ClipEdge.End)
             {
                 _dragMode = DragMode.Trim;
                 _dragClip = clip;
             }
-            else if (Math.Abs(pos.X - rect.Left) <= 6 && rect.Width > 12)
+            else if (edge == ClipEdge.Start)
             {
                 _dragMode = DragMode.TrimStart;
                 _dragClip = clip;
@@ -1050,7 +1295,14 @@ public partial class TimelineControl : UserControl
             return;
         }
 
-        if (_dragMode == DragMode.None || _dragClip is null || Project is null)
+        if (_dragMode == DragMode.None)
+        {
+            // ドラッグしていないときは、端の上でカーソルを変えて
+            // 「ここが掴める」ことを示す。
+            UpdateHoverCursor(e.GetPosition(TimelineElement));
+            return;
+        }
+        if (_dragClip is null || Project is null)
             return;
 
         // 実際に動き始めたときだけ1回、アンドゥ用の合図を出す。
@@ -1062,11 +1314,14 @@ public partial class TimelineControl : UserControl
         }
 
         var pos = e.GetPosition(TimelineElement);
+        TimelineElement.Cursor = _dragMode is DragMode.Trim or DragMode.TrimStart
+            ? Cursors.SizeWE
+            : Cursors.Arrow;
         var dragTargets = _dragOrigins.Keys.ToList();
         var grouped = dragTargets.Count > 1 || ClipGroups.IsGrouped(_dragClip);
         if (_dragMode == DragMode.Move)
         {
-            var requestedStart = (pos.X - _dragOffsetX) / PixelsPerFrame;
+            var requestedStart = FrameAtX(pos.X - _dragOffsetX);
             var origin = _dragOrigins[_dragClip];
             if (grouped)
             {
@@ -1116,7 +1371,7 @@ public partial class TimelineControl : UserControl
             {
                 if (_dragMode == DragMode.Trim)
                 {
-                    var requestedEnd = pos.X / PixelsPerFrame;
+                    var requestedEnd = FrameAtX(pos.X);
                     var candidates = BuildSnapCandidates(dragTargets, requestedEnd, requestedEnd);
                     var snappedEnd = candidates is null
                         ? requestedEnd
@@ -1128,11 +1383,12 @@ public partial class TimelineControl : UserControl
                         && bounds.EndFrame == _dragClip.EndFrame)
                         ClipGroups.TrimGroupEnd(Project, _dragClip.GroupId, newEnd);
                     else
-                        TimelineEditor.TrimClipEnd(_dragClip, newEnd);
+                        // 単体ドラッグは素材の範囲内まで延長できる（ClipTrimming が丸める）。
+                        ClipTrimming.ApplyTrimEnd(_dragClip, newEnd);
                 }
                 else
                 {
-                    var requestedStart = pos.X / PixelsPerFrame;
+                    var requestedStart = FrameAtX(pos.X);
                     var candidates = BuildSnapCandidates(dragTargets, requestedStart, requestedStart);
                     var snappedStart = candidates is null
                         ? requestedStart
@@ -1144,7 +1400,8 @@ public partial class TimelineControl : UserControl
                         && bounds.StartFrame == _dragClip.StartFrame)
                         ClipGroups.TrimGroupStart(Project, _dragClip.GroupId, newStart);
                     else
-                        TimelineEditor.TrimClipStart(_dragClip, newStart);
+                        // 単体ドラッグは素材の範囲内まで延長できる（ClipTrimming が丸める）。
+                        ClipTrimming.ApplyTrimStart(_dragClip, newStart);
                 }
             }
             catch (ArgumentOutOfRangeException)
@@ -1153,6 +1410,30 @@ public partial class TimelineControl : UserControl
             }
         }
         InvalidateTimeline();
+    }
+
+    /// <summary>
+    /// ドラッグしていないときのカーソル。クリップの端の上ではサイズ変更
+    /// カーソルにして、端が掴めることを示す（当たり判定はドラッグ開始と
+    /// 同じ ClipTrimming.EdgeAt）。
+    /// </summary>
+    private void UpdateHoverCursor(Point pos)
+    {
+        var cursor = Cursors.Arrow;
+        if (pos.Y >= HeaderHeight)
+        {
+            foreach (var (_, rect) in _clipRects.Reverse())
+            {
+                if (!rect.Contains((float)pos.X, (float)pos.Y))
+                    continue;
+                cursor = ClipTrimming.EdgeAt(pos.X, rect.Left, rect.Width) != ClipEdge.None
+                    ? Cursors.SizeWE
+                    : Cursors.Arrow;
+                break;
+            }
+        }
+        if (TimelineElement.Cursor != cursor)
+            TimelineElement.Cursor = cursor;
     }
 
     private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -1164,6 +1445,7 @@ public partial class TimelineControl : UserControl
         _dragClip = null;
         _dragMarker = null;
         _editSnapshotTaken = false;
+        TimelineElement.Cursor = Cursors.Arrow;
         TimelineElement.ReleaseMouseCapture();
         InvalidateTimeline();
         if (wasSeek)

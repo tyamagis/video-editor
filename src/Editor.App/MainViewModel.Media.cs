@@ -133,7 +133,14 @@ public sealed partial class MainViewModel
             SourcePath = item.SourcePath,
             StartFrame = startFrame ?? track.Clips.Select(c => c.EndFrame).DefaultIfEmpty(0).Max(),
             DurationFrames = FrameTime.ToFrame(durationSeconds, Project.FrameRate),
-            InPointFrames = 0
+            InPointFrames = 0,
+            // 映像・音声（時間を持つメディア）で総長が取れているものは、両端
+            // ドラッグで素材を超えて伸ばせないよう総長を記録する。画像と
+            // 長さ不明の素材は null のまま（制約なし）にする。
+            SourceLengthFrames = MediaFileClassification.Classify(item.SourcePath) == MediaFileCategory.Media
+                && item.Info.Duration.TotalSeconds > 0
+                ? FrameTime.ToFrame(item.Info.Duration.TotalSeconds, Project.FrameRate)
+                : null
         };
         track.Clips.Add(clip);
         SelectedClip = clip;

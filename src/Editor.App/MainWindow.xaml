@@ -74,6 +74,8 @@
         <MenuItem Header="スペクトル表示" IsCheckable="True" IsChecked="{Binding ShowSpectrum, Mode=TwoWay}" />
         <MenuItem Header="リサジュー表示" IsCheckable="True" IsChecked="{Binding ShowLissajous, Mode=TwoWay}" />
         <MenuItem Header="スナップ" x:Name="SnapMenuItem" IsCheckable="True" Click="SnapMenuItem_Click" />
+        <MenuItem Header="再生ヘッドに追従" x:Name="FollowPlayheadMenuItem" IsCheckable="True" Click="FollowPlayheadMenuItem_Click" />
+        <MenuItem Header="全体を表示" Click="FitTimelineMenu_Click" />
         <Separator />
         <MenuItem Header="プレビュー解像度" x:Name="PreviewResolutionMenu">
           <MenuItem Header="フル" Tag="0" IsCheckable="True" Click="PreviewResolutionMenuItem_Click" />
@@ -139,6 +141,14 @@
         <Path Data="{StaticResource IconGoToEnd}" Style="{StaticResource IconPathStyle}" />
       </Button>
       <TextBlock Text="{Binding PlayheadPositionText}" VerticalAlignment="Center" Margin="6,0" Foreground="{StaticResource AppForeground}" />
+      <TextBlock Text="プロジェクトFPS" VerticalAlignment="Center" Margin="12,0,4,0" Foreground="{StaticResource AppForeground}" />
+      <ComboBox x:Name="ProjectFpsBox" Width="64" VerticalAlignment="Center" SelectionChanged="ProjectFpsBox_SelectionChanged"
+                Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" BorderBrush="{StaticResource ControlBorder}"
+                ToolTip="プロジェクトのフレームレート（タイムラインの基準）。書き出しダイアログのフレームレートとは別物です。変えてもクリップやマーカーのフレーム番号は変わらず、秒換算だけが変わります">
+        <ComboBoxItem Content="24" Tag="24" />
+        <ComboBoxItem Content="30" Tag="30" />
+        <ComboBoxItem Content="60" Tag="60" />
+      </ComboBox>
       <Button Content="分割" Command="{Binding SplitCommand}" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" />
       <Button Content="削除" Command="{Binding DeleteClipCommand}" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" />
       <Button Content="リップル削除" Command="{Binding RippleDeleteClipCommand}" Background="{StaticResource ControlBackground}" Foreground="{StaticResource AppForeground}" />

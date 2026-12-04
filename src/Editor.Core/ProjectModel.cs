@@ -764,6 +764,18 @@ public sealed class Clip
         set => _inPointFrames = Math.Max(0, value);
     }
 
+    /// <summary>
+    /// 素材全体の長さ（プロジェクトフレーム換算。イン点と同じグリッドで数える）。
+    /// 素材から配置したクリップにだけ、配置時にプローブ結果から設定される。
+    /// 両端ドラッグの延長上限（使用範囲が素材を超えないこと）の判定に使う
+    /// （ClipTrimming）。null は「総長が分からない／制約が無い」で、テキスト・
+    /// 単色・可視化・画像（静止画）クリップと、旧プロジェクトで配置された
+    /// クリップは null のまま自由に伸縮できる。プロジェクトのフレームレートを
+    /// 変えてもフレーム番号はそのまま（秒換算だけが変わる）という位置モデルの
+    /// 規則どおり、この値もフレームのまま解釈する。
+    /// </summary>
+    public long? SourceLengthFrames { get; set; }
+
     /// <summary>開始側のトランジション種別（前のクリップとの境界）。既定はなし。</summary>
     public TransitionKind TransitionKind { get; set; } = TransitionKind.None;
 

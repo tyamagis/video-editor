@@ -23,6 +23,33 @@ public sealed partial class MainViewModel
     public bool CanRedo => _session.CanRedo;
 
     /// <summary>
+    /// プロジェクトのフレームレート（タイムラインのグリッドそのもの）。
+    /// 書き出しダイアログのフレームレートとは別物。変更してもクリップや
+    /// マーカーのフレーム番号はそのまま（秒換算だけが変わる）という
+    /// フレームベース位置モデルの規則に従う。UI の選択肢は
+    /// ProjectFrameRates（24／30／60）で、それ以外は受け付けない
+    /// （プロジェクトファイルに他の値が入っていれば、その値は保持され、
+    /// 表示側は未選択になる）。
+    /// </summary>
+    public int ProjectFrameRate
+    {
+        get => Project.FrameRate;
+        set
+        {
+            if (!ProjectFrameRates.IsSupported(value))
+            {
+                OnPropertyChanged();
+                return;
+            }
+            if (value == Project.FrameRate)
+                return;
+            Project.FrameRate = value;
+            OnPropertyChanged();
+            NotifyTimelineChanged();
+        }
+    }
+
+    /// <summary>
     /// 変更操作の直前に呼ぶ。変更前のプロジェクト全体を JSON でスナップショットし、
     /// アンドゥスタックに積む。新しい編集なのでリドゥスタックは空になる。
     /// ドラッグのような連続操作では、操作の開始時に1回だけ呼ぶこと。
@@ -40,7 +67,6 @@ public sealed partial class MainViewModel
 
     /// <summary>プロジェクトをファイルへ保存する（名前を付けて保存にも使う）。</summary>
     public void SaveProject(string path) => _session.SaveProject(path);
-
     /// <summary>プロジェクトファイルを読み込む。自動保存ファイルがあれば復旧待ちにする。</summary>
     public void LoadProject(string path) => _session.LoadProject(path);
 

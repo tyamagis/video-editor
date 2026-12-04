@@ -163,6 +163,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IProjectSess
             RefreshMarkerRows(); // プロジェクトが変わればマーカー一覧も作り直す（選択は引き継げなければ外れる）。
             OnPropertyChanged();
             OnPropertyChanged(nameof(Bpm));
+            OnPropertyChanged(nameof(ProjectFrameRate));
             OnPropertyChanged(nameof(GridMode));
             OnPropertyChanged(nameof(ExportInFrame));
             OnPropertyChanged(nameof(ExportOutFrame));

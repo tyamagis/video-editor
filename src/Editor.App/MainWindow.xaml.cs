@@ -2,6 +2,7 @@
 // プレビュー間の配線だけを担う。編集ロジックは ViewModel / Core 側にある。
 
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -17,6 +18,7 @@ public partial class MainWindow : Window
 {
     private MainViewModel _viewModel = null!;
     private bool _rendering;
+    private bool _syncingFpsBox;
     private Point _mediaDragStart;
 
     public MainWindow()
@@ -42,6 +44,7 @@ public partial class MainWindow : Window
         TimelineControl.Project = _viewModel.Project;
         TimelineControl.GridMode = _viewModel.GridMode;
         TimelineControl.ShowWaveform = _viewModel.ShowWaveform;
+        SyncProjectFpsBox();
         TimelineControl.WaveformProvider = clip => _viewModel.GetWaveform(clip.SourcePath);
 
         TimelineControl.SeekRequested += (_, frame) => _viewModel.PlayheadFrame = frame;
@@ -112,6 +115,11 @@ public partial class MainWindow : Window
         {
             TimelineControl.Project = _viewModel.Project;
             TimelineControl.InvalidateTimeline();
+            SyncProjectFpsBox();
+        }
+        else if (e.PropertyName == nameof(MainViewModel.ProjectFrameRate))
+        {
+            SyncProjectFpsBox();
         }
         else if (e.PropertyName == nameof(MainViewModel.GridMode))
         {
@@ -846,6 +854,48 @@ public partial class MainWindow : Window
         _viewModel.PreviewResolution = (PreviewResolution)PreviewResBox.SelectedIndex;
     }
 
+    /// <summary>
+    /// プロジェクトFPSの選択。実体は ViewModel の ProjectFrameRate
+    /// （プロジェクトのフレームレート。書き出しのフレームレートとは別物）。
+    /// </summary>
+    private void ProjectFpsBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingFpsBox || _viewModel is null)
+            return;
+        if (ProjectFpsBox.SelectedItem is ComboBoxItem item
+            && int.TryParse(item.Tag?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var fps))
+            _viewModel.ProjectFrameRate = fps;
+    }
+
+    /// <summary>
+    /// プロジェクトFPSコンボの選択を、今のプロジェクトのフレームレートに
+    /// 合わせる。選択肢（24／30／60）に無い値のプロジェクトでは未選択に
+    /// する（値を勝手に変えない）。
+    /// </summary>
+    private void SyncProjectFpsBox()
+    {
+        if (_viewModel is null || ProjectFpsBox is null)
+            return;
+        _syncingFpsBox = true;
+        try
+        {
+            ProjectFpsBox.SelectedItem = null;
+            var current = _viewModel.ProjectFrameRate.ToString(CultureInfo.InvariantCulture);
+            foreach (var obj in ProjectFpsBox.Items)
+            {
+                if (obj is ComboBoxItem item && item.Tag?.ToString() == current)
+                {
+                    ProjectFpsBox.SelectedItem = item;
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            _syncingFpsBox = false;
+        }
+    }
+
     // ---- メニューバー（Phase 1 UI改善：全機能をメニューにも載せる） ----
     // ここにあるのは既存コマンド／ViewModel メソッドへの配線だけ。
     // インスペクタやツールバーのボタンと全く同じ入口を呼ぶ。
@@ -862,6 +912,7 @@ public partial class MainWindow : Window
     {
         RefreshGridModeChecks();
         SnapMenuItem.IsChecked = TimelineControl.SnapEnabled;
+        FollowPlayheadMenuItem.IsChecked = TimelineControl.FollowPlayhead;
         RefreshPreviewResolutionChecks();
     }
 
@@ -894,6 +945,17 @@ public partial class MainWindow : Window
         if (sender is MenuItem item)
             TimelineControl.SnapEnabled = item.IsChecked;
     }
+
+    /// <summary>再生ヘッド追従の切り替え（メニュー）。実体は TimelineControl.FollowPlayhead（タイムラインのチェックボックスと共有）。</summary>
+    private void FollowPlayheadMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem item)
+            TimelineControl.FollowPlayhead = item.IsChecked;
+    }
+
+    /// <summary>プロジェクト全体を表示する（メニュー）。実体は TimelineControl.FitToView（タイムラインの「全体表示」ボタンと同じ）。</summary>
+    private void FitTimelineMenu_Click(object sender, RoutedEventArgs e)
+        => TimelineControl.FitToView();
 
     /// <summary>
     /// プレビュー解像度を切り替える（メニュー）。ツールバーのコンボと同じ入口

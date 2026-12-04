@@ -62,3 +62,19 @@ public static class FrameStepping
     public static long StepByFrames(long currentFrame, int frames, long durationFrames)
         => Math.Clamp(currentFrame + frames, 0, Math.Max(0, durationFrames));
 }
+
+/// <summary>
+/// プロジェクトのフレームレートとして UI が提示する選択肢。
+/// プロジェクトのフレームレートはタイムラインのグリッドそのもの
+/// （書き出しダイアログのフレームレートとは別物）。選択肢の単一の
+/// 置き場所としてここに持つ（GridModeSelection と同じ流儀）。
+/// </summary>
+public static class ProjectFrameRates
+{
+    /// <summary>選択肢として提示するフレームレート（この順で並べる）。</summary>
+    public static IReadOnlyList<int> Options { get; } =
+        Array.AsReadOnly(new[] { 24, 30, 60 });
+
+    /// <summary>選択肢にあるフレームレートか（UI からの設定はこの範囲に限る）。</summary>
+    public static bool IsSupported(int frameRate) => Options.Contains(frameRate);
+}
